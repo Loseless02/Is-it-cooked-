@@ -1,5 +1,5 @@
 // Hands-on "taste tests": things only a human can confirm (screen, keys, sound, camera, ports).
-import { html, raw, modal, $, $$, esc, sleep } from './ui.js';
+import { html, raw, modal, mount, $, $$, esc, sleep } from './ui.js';
 
 export const HANDS_ON = [
   { id: 'pixels', emoji: '🟥', name: 'Dead pixels', desc: 'Fills the screen with solid colors so broken pixels stand out.', run: pixelTest },
@@ -9,6 +9,7 @@ export const HANDS_ON = [
   { id: 'mic', emoji: '🎙️', name: 'Microphone', desc: 'Say something and watch the meter jump.', run: micTest },
   { id: 'webcam', emoji: '📷', name: 'Webcam', desc: 'Say cheese. Checks the camera works.', run: webcamTest },
   { id: 'usb', emoji: '🔌', name: 'USB ports', desc: 'Plug a USB stick or mouse into each port. We’ll call roll.', run: usbTest },
+  { id: 'battery', emoji: '🔋', name: 'Battery runtime & charger', desc: 'Unplug for a minute: we measure how long it would really last, then check the charger port.', run: batteryTest, laptopOnly: true },
 ];
 
 // Things software can't see. You check them with your eyes, ears and nose.
@@ -276,6 +277,93 @@ function webcamTest() {
       .catch(() => ($('#cam-msg', body).textContent = '❌ No camera found, or it’s blocked (check for a privacy shutter or an F-key camera toggle).'));
     resultButtons(actions, close, { pass: 'I can see myself', fail: 'No picture' });
     return () => stream?.getTracks().forEach((t) => t.stop());
+  });
+}
+
+// ---------- Battery runtime & charger ----------
+// Real power draw while unplugged tells how long the battery lasts today, whatever the battery claims.
+function batteryTest() {
+  return modal('Battery runtime & charger check', (body, actions, close, back) => {
+    back.dataset.trapEscape = '1';
+    const MEASURE_SEC = 60;
+    let stopped = false;
+    const samples = [];
+    let full = null;
+    let sawUnplug = false;
+    let runtimeH = null;
+    body.innerHTML = String(html`
+      <p><b>Step 1:</b> unplug the charger. We’ll measure the real power draw for ${MEASURE_SEC} seconds, at light use.</p>
+      <div class="meter"><div id="bat-bar"></div></div>
+      <p class="muted" id="bat-msg">Waiting for you to unplug the charger…</p>
+      <div class="row" style="gap:40px" id="bat-stats"></div>`);
+    const msg = $('#bat-msg', body);
+    const bar = $('#bat-bar', body);
+    const stats = $('#bat-stats', body);
+    actions.innerHTML = '<button class="btn ghost">Skip</button>';
+    actions.children[0].onclick = () => close({ result: 'skip' });
+
+    const finish = (res) => {
+      stopped = true;
+      close(res);
+    };
+    const showResult = () => {
+      actions.innerHTML = '<button class="btn ghost">Skip</button><button class="btn bad">Charger didn’t work</button>';
+      actions.children[0].onclick = () => finish({ result: 'skip', runtimeH });
+      actions.children[1].onclick = () => finish({ result: 'fail', runtimeH, chargerOk: false, note: 'The laptop didn’t detect the charger when plugged back in.' });
+    };
+
+    (async () => {
+      const t0 = Date.now();
+      let measureStart = null;
+      while (!stopped) {
+        const b = await window.iic.battery();
+        if (stopped) return;
+        if (!b.has) {
+          msg.textContent = '❌ No battery found.';
+          return;
+        }
+        full = b.full || full;
+        if (!sawUnplug) {
+          if (!b.online) {
+            sawUnplug = true;
+            measureStart = Date.now();
+            msg.textContent = '🔌 Unplugged! Measuring… keep using the PC lightly (or just leave it).';
+          } else if (Date.now() - t0 > 90000) {
+            msg.textContent = 'Still plugged in. Skip this test if you can’t unplug it.';
+          }
+        } else if (!runtimeH) {
+          if (b.online) {
+            msg.textContent = 'Plugged back in too early. Unplug again to keep measuring.';
+            sawUnplug = false;
+            samples.length = 0;
+          } else {
+            if (b.rate > 0) samples.push(b.rate);
+            const el = (Date.now() - measureStart) / 1000;
+            bar.style.width = `${Math.min(100, (el / MEASURE_SEC) * 100)}%`;
+            const avgW = samples.length ? samples.reduce((x, y) => x + y, 0) / samples.length / 1000 : null;
+            if (avgW) mount(stats, html`<div class="big-stat"><div class="num">${avgW.toFixed(1)} W</div><div class="lbl">power draw</div></div>`);
+            if (el >= MEASURE_SEC) {
+              if (!avgW || !full) {
+                msg.textContent = 'This battery doesn’t report its power draw, so we can’t estimate runtime. Plug the charger back in.';
+                runtimeH = -1;
+              } else {
+                runtimeH = Math.round((full / 1000 / avgW) * 10) / 10;
+                mount(stats, html`<div class="big-stat"><div class="num">${avgW.toFixed(1)} W</div><div class="lbl">power draw</div></div><div class="big-stat"><div class="num">${runtimeH < 1 ? `${Math.round(runtimeH * 60)} min` : `${runtimeH} h`}</div><div class="lbl">battery life at this use</div></div>`);
+                msg.textContent = '✅ Measured! Step 2: plug the charger back in.';
+              }
+              showResult();
+            }
+          }
+        } else if (b.online) {
+          msg.textContent = '✅ Charger detected. Charging port works.';
+          await sleep(900);
+          finish({ result: 'pass', runtimeH: runtimeH > 0 ? runtimeH : null, chargerOk: true });
+          return;
+        }
+        await sleep(3000);
+      }
+    })();
+    return () => (stopped = true);
   });
 }
 

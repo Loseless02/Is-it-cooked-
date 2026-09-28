@@ -105,18 +105,32 @@ function stillRunning(pids) {
 }
 
 // Gentle close first (like clicking X). `force` ends it immediately (unsaved work is lost).
-async function closeApp(id, force) {
+// Asks politely first (like clicking ✕). Apps like Steam or browsers just hide in the tray when
+// asked, so after a short wait the whole app (every process with that name, plus children) is ended.
+// The user was warned that unsaved work in these apps is lost.
+async function closeApp(id) {
   const pids = lastScan.get(id);
   if (!pids) return { ok: false, reason: 'unknown' };
-  await taskkill(pids, force);
-  const deadline = Date.now() + (force ? 1500 : 3500);
-  let left = stillRunning(pids);
-  while (left.length && Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 300));
-    left = stillRunning(pids);
+  const waitGone = async (ms) => {
+    const end = Date.now() + ms;
+    let left = stillRunning(pids);
+    while (left.length && Date.now() < end) {
+      await new Promise((r) => setTimeout(r, 250));
+      left = stillRunning(pids);
+    }
+    return left;
+  };
+  await taskkill(pids, false);
+  let left = await waitGone(1500);
+  if (left.length) {
+    // By image name too, so helper processes started after the scan go as well.
+    await new Promise((resolve) => execFile('taskkill.exe', ['/F', '/T', '/IM', `${id}.exe`], { windowsHide: true }, () => resolve()));
+    await taskkill(left, true);
+    left = await waitGone(3000);
   }
   if (!left.length) lastScan.delete(id);
-  return { ok: left.length === 0 };
+  // Still alive after a force close = it runs with more rights than we have (needs admin).
+  return { ok: left.length === 0, needsAdmin: left.length > 0 };
 }
 
 module.exports = { listBusyApps, closeApp };

@@ -11,7 +11,7 @@ contextBridge.exposeInMainWorld('iic', {
   usbDevices: () => ipcRenderer.invoke('sys:usb'),
   gpuTemps: () => ipcRenderer.invoke('sys:gpuTemps'),
   busyApps: () => ipcRenderer.invoke('apps:list'),
-  closeApp: (id, force) => ipcRenderer.invoke('apps:close', id, force),
+  closeApp: (id) => ipcRenderer.invoke('apps:close', id),
 
   startRun: () => ipcRenderer.invoke('bench:start'),
   endRun: () => ipcRenderer.invoke('bench:end'),
@@ -27,4 +27,7 @@ contextBridge.exposeInMainWorld('iic', {
   openSettings: (uri) => ipcRenderer.invoke('app:openSettings', uri),
   restartAsAdmin: () => ipcRenderer.invoke('app:restartAdmin'),
   saveReport: (html, name) => ipcRenderer.invoke('report:save', html, name),
+  saveAnalytics: (text, name) => ipcRenderer.invoke('report:saveAnalytics', text, name),
+  appInfo: () => ipcRenderer.invoke('app:info'),
+  battery: () => ipcRenderer.invoke('sys:battery'),
 });

@@ -140,8 +140,6 @@ channel.port1.onmessage = () => queue.shift()?.();
 const yieldNow = () => new Promise((r) => { queue.push(r); channel.port2.postMessage(0); });
 
 export async function runGpuBench(canvas, { seconds = 12, onUpdate, isCancelled } = {}) {
-  canvas.width = 1920;
-  canvas.height = 1080;
   const gl = canvas.getContext('webgl2', { antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: false });
   if (!gl) return { error: 'WebGL 2 is not available (graphics driver missing or broken?)' };
 
@@ -156,11 +154,16 @@ export async function runGpuBench(canvas, { seconds = 12, onUpdate, isCancelled 
     return { error: `Shader failed: ${e.message}` };
   }
   gl.useProgram(prog);
-  gl.viewport(0, 0, canvas.width, canvas.height);
   const uRes = gl.getUniformLocation(prog, 'uRes');
   const uTime = gl.getUniformLocation(prog, 'uTime');
-  gl.uniform2f(uRes, canvas.width, canvas.height);
   const px = new Uint8Array(4);
+  const setSize = (w, h) => {
+    canvas.width = w;
+    canvas.height = h;
+    gl.viewport(0, 0, w, h);
+    gl.uniform2f(uRes, w, h);
+  };
+  setSize(1920, 1080);
 
   let lost = false;
   canvas.addEventListener('webglcontextlost', () => (lost = true), { once: true });
@@ -172,12 +175,20 @@ export async function runGpuBench(canvas, { seconds = 12, onUpdate, isCancelled 
   };
 
   // Warm-up: shader compile and clocks ramping up.
-  const warmEnd = performance.now() + 1200;
+  const warm = [];
+  const warmEnd = performance.now() + 1500;
   while (performance.now() < warmEnd) {
-    frame(performance.now() / 1000);
+    const s = performance.now();
+    frame(s / 1000);
+    warm.push(performance.now() - s);
     await yieldNow();
     if (isCancelled?.()) return null;
   }
+  // Weak GPU (under ~8 FPS at 1080p): render a quarter of the pixels so the test stays smooth,
+  // then convert back. The scene's cost scales with pixel count, so FPS / 4 ≈ the 1080p result.
+  const warmAvg = warm.slice(1).reduce((a, b) => a + b, 0) / Math.max(1, warm.length - 1);
+  const scale = warmAvg > 120 ? 0.25 : 1;
+  if (scale < 1) setSize(960, 540);
 
   const frameTimes = [];
   const windows = [];
@@ -188,19 +199,18 @@ export async function runGpuBench(canvas, { seconds = 12, onUpdate, isCancelled 
   while (performance.now() - start < seconds * 1000) {
     const t0 = performance.now();
     frame(t0 / 1000);
-    const dt = performance.now() - t0;
-    frameTimes.push(dt);
+    frameTimes.push(performance.now() - t0);
     winFrames++;
     const now = performance.now();
     if (now - winStart >= 1000) {
-      windows.push((winFrames * 1000) / (now - winStart));
+      windows.push(((winFrames * 1000) / (now - winStart)) * scale);
       winFrames = 0;
       winStart = now;
     }
     if (now - lastUpdate > 250) {
       lastUpdate = now;
       const recent = frameTimes.slice(-20);
-      onUpdate?.({ fps: 1000 / (recent.reduce((a, b) => a + b, 0) / recent.length), elapsed: (now - start) / 1000, total: seconds });
+      onUpdate?.({ fps: (1000 / (recent.reduce((a, b) => a + b, 0) / recent.length)) * scale, elapsed: (now - start) / 1000, total: seconds, reduced: scale < 1 });
     }
     if (lost) return { error: 'The graphics driver crashed during the test (WebGL context lost). That’s a red flag.', driverCrash: true };
     if (isCancelled?.()) return null;
@@ -209,20 +219,137 @@ export async function runGpuBench(canvas, { seconds = 12, onUpdate, isCancelled 
 
   const total = (performance.now() - start) / 1000;
   const sorted = [...frameTimes].sort((a, b) => a - b);
-  const p99 = sorted[Math.floor(sorted.length * 0.99)] || sorted[sorted.length - 1];
-  const avgFps = frameTimes.length / total;
+  const pct = (p) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))];
+  const median = pct(0.5);
+  const r1 = (v) => Math.round(v * 10) / 10;
   const third = Math.max(1, Math.floor(windows.length / 3));
   const avg = (a) => a.reduce((x, y) => x + y, 0) / (a.length || 1);
   const early = avg(windows.slice(0, third));
   const late = avg(windows.slice(-third));
   return {
-    avgFps: Math.round(avgFps * 10) / 10,
-    lowFps: Math.round((1000 / p99) * 10) / 10,
+    avgFps: r1((frameTimes.length / total) * scale),
+    lowFps: r1((1000 / pct(0.99)) * scale),
+    minFps: windows.length ? r1(Math.min(...windows)) : null,
+    maxFps: windows.length ? r1(Math.max(...windows)) : null,
+    frameMs: { avg: r1((total * 1000) / frameTimes.length / scale), median: r1(median / scale), p95: r1(pct(0.95) / scale), p99: r1(pct(0.99) / scale) },
+    // Frames that took more than twice as long as a normal one: visible hitches.
+    stutters: frameTimes.filter((t) => t > median * 2).length,
     frames: frameTimes.length,
+    seconds,
+    reducedRes: scale < 1,
     dropPct: windows.length >= 6 && early > 0 ? Math.max(0, Math.round((1 - late / early) * 100)) : 0,
     series: windows.map((w) => Math.round(w)),
     renderer: gpuRendererName(),
   };
+}
+
+// ---------------------------------------------------------------- Video memory test (deep mode)
+// Fills a chunk of the graphics card's memory with a known pattern, reads it all back and counts
+// wrong values. Worn-out or ex-mining cards with bad memory show errors here (and glitches in games).
+const VRAM_FRAG = `#version 300 es
+precision highp float;
+precision highp int;
+uniform uint uSeed;
+out vec4 o;
+void main() {
+  uvec2 p = uvec2(gl_FragCoord.xy);
+  uint a = (p.x * 7u + p.y * 13u + uSeed * 101u) & 255u;
+  uint b = (p.x ^ (p.y * 3u) ^ uSeed) & 255u;
+  uint c = ((p.x + uSeed) * (p.y + 1u)) & 255u;
+  uint d = (a ^ b ^ 0x5Au) & 255u;
+  o = vec4(float(a), float(b), float(c), float(d)) / 255.0;
+}`;
+
+const TEX = 2048; // 2048×2048 RGBA8 = 16 MB per texture
+
+export async function runVramTest({ mb = 512, onProgress, isCancelled } = {}) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 16;
+  const gl = canvas.getContext('webgl2', { antialias: false, powerPreference: 'high-performance' });
+  if (!gl) return { error: 'WebGL 2 not available' };
+  let lost = false;
+  canvas.addEventListener('webglcontextlost', () => (lost = true), { once: true });
+  let prog;
+  try {
+    prog = gl.createProgram();
+    gl.attachShader(prog, compile(gl, gl.VERTEX_SHADER, VERT));
+    gl.attachShader(prog, compile(gl, gl.FRAGMENT_SHADER, VRAM_FRAG));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+  } catch (e) {
+    return { error: e.message };
+  }
+  gl.useProgram(prog);
+  const uSeed = gl.getUniformLocation(prog, 'uSeed');
+  gl.viewport(0, 0, TEX, TEX);
+
+  const count = Math.max(4, Math.floor(mb / 16));
+  const fbs = [];
+  const texs = [];
+  for (let i = 0; i < count; i++) {
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, TEX, TEX);
+    const fb = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+    if (gl.getError() !== gl.NO_ERROR || lost) break; // out of memory: test what we got
+    texs.push(t);
+    fbs.push(fb);
+  }
+
+  const buf = new Uint8Array(TEX * TEX * 4);
+  const expectRow = new Uint8Array(TEX * 4);
+  const passes = 2;
+  const steps = passes * fbs.length * 2;
+  let step = 0;
+  let errors = 0;
+  const t0 = performance.now();
+
+  for (let pass = 0; pass < passes && !lost; pass++) {
+    // Write every texture first so the memory is full at the same time, then read it all back.
+    for (let i = 0; i < fbs.length; i++) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbs[i]);
+      gl.uniform1ui(uSeed, i * 2 + pass * 977);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      onProgress?.(++step / steps);
+      if (i % 8 === 7) {
+        gl.finish();
+        await yieldNow();
+        if (isCancelled?.()) return null;
+      }
+    }
+    for (let i = 0; i < fbs.length && !lost; i++) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbs[i]);
+      gl.readPixels(0, 0, TEX, TEX, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+      const seed = i * 2 + pass * 977;
+      for (let y = 0; y < TEX; y++) {
+        for (let x = 0; x < TEX; x++) {
+          const a = (x * 7 + y * 13 + seed * 101) & 255;
+          const b = (x ^ (y * 3) ^ seed) & 255;
+          expectRow[x * 4] = a;
+          expectRow[x * 4 + 1] = b;
+          expectRow[x * 4 + 2] = Math.imul(x + seed, y + 1) & 255;
+          expectRow[x * 4 + 3] = (a ^ b ^ 0x5a) & 255;
+        }
+        const off = y * TEX * 4;
+        for (let k = 0; k < TEX * 4; k++) {
+          // ±1 tolerance: some drivers round the last bit differently; bad memory is far off.
+          const diff = buf[off + k] - expectRow[k];
+          if (diff > 1 || diff < -1) errors++;
+        }
+      }
+      onProgress?.(++step / steps);
+      await yieldNow();
+      if (isCancelled?.()) return null;
+    }
+  }
+  for (const f of fbs) gl.deleteFramebuffer(f);
+  for (const t of texs) gl.deleteTexture(t);
+  const testedMB = fbs.length * 16;
+  gl.getExtension('WEBGL_lose_context')?.loseContext();
+  if (lost) return { error: 'The graphics driver reset during the memory test.', testedMB, inconclusive: true };
+  return { testedMB, passes, errors, seconds: Math.round((performance.now() - t0) / 100) / 10 };
 }
 
 // Measures the real refresh rate of the screen the app window is on.

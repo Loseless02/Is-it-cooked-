@@ -1,7 +1,7 @@
 {
   "name": "is-it-cooked",
   "productName": "Is It Cooked",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Used PC checker. Pick what you need the PC for, run the tests, find out if it's cooked.",
   "author": "Loseless02",
   "license": "MIT",
@@ -17,7 +17,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win portable"
+    "dist": "electron-builder --win portable zip"
   },
   "build": {
     "appId": "com.isitcooked.app",
@@ -28,18 +28,23 @@
       "src/**/*"
     ],
     "win": {
-      "target": "portable",
+      "target": [
+        "portable",
+        "zip"
+      ],
       "requestedExecutionLevel": "asInvoker",
-      "icon": "src/renderer/assets/icon.png"
+      "icon": "src/renderer/assets/icon.png",
+      "artifactName": "IsItCooked-${version}-win-x64.${ext}"
     },
     "portable": {
       "artifactName": "IsItCooked-${version}-portable.exe",
       "splashImage": "build/splash.bmp",
       "requestExecutionLevel": "highest"
-    }
-  },
-  "dependencies": {
-    "systeminformation": "^5.33.13"
+    },
+    "electronLanguages": [
+      "en-US",
+      "tr"
+    ]
   },
   "devDependencies": {
     "electron": "^44.4.5",

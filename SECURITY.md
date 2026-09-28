@@ -37,17 +37,18 @@ Is It Cooked? runs on a PC you may not own yet, so here is exactly what it does:
 
 **Temporarily does**
 
-- Runs CPU, RAM and GPU stress tests (the PC gets warm and loud; that's the point)
-- Writes a test file of up to 1 GB to the Windows temp folder to measure drive speed, and **deletes it** right after
+- Runs CPU, RAM and GPU stress tests (the PC gets warm and loud; that's the point). The full inspection also fills part of the graphics card's memory with test patterns and frees it afterwards
+- Writes a test file to the Windows temp folder to measure drive speed (512 MB quick, up to 2 GB in the full inspection, never more than a third of the free space) and **deletes it** right after
 - Uses the camera and microphone **only** while you have the webcam or microphone test open. Nothing is recorded, saved or sent anywhere
 - Keeps the screen awake while tests run
+- Reads the battery's power draw while you run the battery runtime test
 
 **Only when you click a button**
 
 - Closes background apps you choose in the "Clear the kitchen" list. Only apps from that list can be closed; Windows system processes are never offered
 - Opens Windows display settings (for "fix your refresh rate")
 - Restarts itself with admin rights (Windows asks you first)
-- Saves an HTML report to a location you pick
+- Saves an HTML report or a JSON analytics log to a location you pick. The analytics log contains the PC's specs, test results, the names of running background apps and a timeline of the session. It stays on the PC unless you share it
 
 **Network**
 

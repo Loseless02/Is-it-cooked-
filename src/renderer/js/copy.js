@@ -30,6 +30,19 @@ export const QUIPS = {
     'Stuffing the drive with a gigabyte of nonsense…',
     'Timing how fast the drive can put things away…',
   ],
+  vram: [
+    'Checking the freezer (graphics memory) for freezer burn…',
+    'Filling the graphics card’s memory to the brim…',
+    'Reading back every pixel. Every. Single. One.',
+    'Ex-mining cards hate this one trick…',
+  ],
+  // Shown when a step takes far longer than on a normal PC.
+  slow: [
+    'This is taking a while… that already tells us something. 🐌',
+    'Still going. A modern PC would be done by now. 🐌',
+    'Slow cooker mode. Not a great sign for everyday speed.',
+    'Patience… this PC is doing its best. Its best is slow.',
+  ],
   stress: [
     'Oven preheated. Things are heating up.',
     'All cores at full blast. Fans, do your thing.',
@@ -48,6 +61,21 @@ export const DONENESS = [
   { min: 40, key: 'welldone', label: 'Well done', headline: 'Pretty cooked.', sub: 'Real problems here. Haggle hard or walk away.', color: '#ff8a2e' },
   { min: 20, key: 'cooked', label: 'Cooked', headline: 'It’s cooked.', sub: 'This PC has been through it. Walk away (politely).', color: '#ff4d2e' },
   { min: 0, key: 'burnt', label: 'Burnt', headline: 'Burnt to a crisp. 💀', sub: 'Do not buy this. Not even as a doorstop.', color: '#b02f1c' },
+];
+
+// How capable the hardware is today (separate from whether anything is broken).
+export const POWER = [
+  { min: 75, label: 'Beast', emoji: '🔥', line: 'Serious firepower.' },
+  { min: 55, label: 'Solid', emoji: '💪', line: 'Strong enough for most things, including games.' },
+  { min: 35, label: 'Middle of the road', emoji: '🙂', line: 'Fine for everyday stuff and lighter games.' },
+  { min: 20, label: 'Old-timer', emoji: '👴', line: 'Showing its age. Basics only.' },
+  { min: 0, label: 'Potato', emoji: '🥔', line: 'Barely warm. Very slow by today’s standards.' },
+];
+
+// Nothing broken, but the hardware itself is old: the headline says that instead of "fresh".
+export const OLD_VERDICT = [
+  { below: 20, headline: 'It’s a potato. 🥔', sub: 'Nothing’s broken, it’s just really slow by today’s standards. Fine for the very basics. Don’t pay much for it.' },
+  { below: 35, headline: 'Not broken. Just old. 👴', sub: 'It works, but it’s slow for anything modern. Price it like an old PC.' },
 ];
 
 export const FIT = {

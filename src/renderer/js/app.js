@@ -1,9 +1,9 @@
 import { html, raw, $, $$, mount, toast, sleep, fmt, modal } from './ui.js';
 import { QUIPS, LOGO_SVG, HERO_SVG, pick } from './copy.js';
 import { PURPOSES } from './profiles.js';
-import { runGpuBench, measureRefreshRate } from './gpuBench.js';
+import { runGpuBench, runVramTest, measureRefreshRate } from './gpuBench.js';
 import { HANDS_ON, sniffItems } from './handsOn.js';
-import { analyze } from './analyze.js';
+import { analyze, EXPECTED_STEP_SEC } from './analyze.js';
 import { renderResults, animateResults, buildReport } from './results.js';
 
 const api = window.iic;
@@ -26,6 +26,15 @@ const state = {
 
 let sysPromise = null; // hardware scan, started at launch (see below)
 
+// ---------------------------------------------------------------- Event log (for the analytics export)
+const T0 = performance.now();
+const LOG = [];
+function logEv(ev, data) {
+  LOG.push({ t: Math.round(performance.now() - T0), ev, ...(data !== undefined ? { data } : {}) });
+}
+logEv('app.start', { userAgent: navigator.userAgent, screen: `${screen.width}x${screen.height}@${devicePixelRatio}x`, cores: navigator.hardwareConcurrency });
+const appInfo = api.appInfo().catch(() => ({}));
+
 $('#brand-logo').innerHTML = LOGO_SVG;
 $('#brand').onclick = () => {
   if (state.running) return toast('Still cooking! Press “Stop” first if you want to leave.');
@@ -46,6 +55,25 @@ function show(content, step) {
   mount(app, content);
   app.scrollTop = 0;
   app.focus();
+  logEv('screen', { step, title: $('h1', app)?.textContent?.trim() });
+}
+
+// "Is this safe?" explainer, opened from the welcome screen badge.
+function showTrust() {
+  modal('🛡️ 100% virus-free & safe', (body, actions, close) => {
+    body.innerHTML = String(html`
+      <p><b>There’s no harmful code in Is It Cooked?</b> It’s open source: every single line is public on GitHub, so anyone can check exactly what it does.</p>
+      <ul class="trust-list">
+        <li>✅ No viruses, no ads, no tracking, no account</li>
+        <li>✅ Your results never leave this PC unless you save and share them yourself</li>
+        <li>✅ It only <b>reads</b> hardware info. The only things it changes are temporary: a test file it deletes right after, and apps you choose to close</li>
+        <li>✅ Camera and microphone are only used while you have those tests open, and nothing is recorded</li>
+      </ul>
+      <p><b>Why did Windows warn me?</b> Windows shows “Unknown publisher” or “Windows protected your PC” for any app that isn’t signed with a paid certificate (hundreds of dollars a year). Lots of free open-source apps get that warning. It’s about the missing certificate, not about what’s inside. Click <b>More info → Run anyway</b>.</p>
+      <p class="muted small">Want to double-check? Build it yourself from the source code on GitHub, or scan the file on virustotal.com.</p>`);
+    actions.innerHTML = '<button class="btn primary">Got it</button>';
+    actions.children[0].onclick = () => close();
+  });
 }
 
 // ---------------------------------------------------------------- Welcome
@@ -60,6 +88,7 @@ function showWelcome() {
           <div class="cta">
             <button class="btn primary big" id="go">🍳 Let’s cook</button>
           </div>
+          <button class="trust" id="trust">🛡️ 100% virus-free · open source · no tracking <span class="faint">ⓘ</span></button>
           <div class="feature-list">
             ${['🧠 CPU speed & stability', '🎨 Graphics & FPS', '🧮 RAM errors', '💾 Drive health', '🌡️ Overheating', '🔋 Battery wear', '🖥️ Screen Hz & dead pixels', '⌨️ Keyboard, ports, camera', '🪟 Windows license', '🕵️ Fake-listing check'].map((c) => html`<span class="chip">${c}</span>`)}
           </div>
@@ -68,6 +97,7 @@ function showWelcome() {
       </div>
     </section>`, 'pick');
   $('#go').onclick = showPick;
+  $('#trust').onclick = showTrust;
 }
 
 // ---------------------------------------------------------------- Pick purposes
@@ -139,15 +169,15 @@ async function showMode() {
     <section class="screen">
       <div class="eyebrow">Step 1 · Your order</div>
       <h1 class="title">How long should we cook it?</h1>
-      <p class="subtitle">Both run the same automatic tests. The full one cooks longer (catches overheating better) and walks you through hands-on checks.</p>
+      <p class="subtitle">The quick one tells you if it’s basically OK. The full one digs for the hidden stuff: worn graphics memory, drives that slow to a crawl, overheating that only shows after a few minutes.</p>
       <div class="grid cols-2 section">
         <button class="card-pick mode-card ${state.mode === 'quick' ? 'selected' : ''}" data-mode="quick">
-          <span class="check">✓</span><span class="emoji">⏱️</span><span class="name">Quick taste</span><span class="time">About 2 minutes</span>
-          <ul><li>All hardware checks & speed tests</li><li>45-second oven (stress) test</li><li>Hands-on checks optional at the end</li></ul>
+          <span class="check">✓</span><span class="emoji">⏱️</span><span class="name">Quick taste</span><span class="time">About 2 minutes on a normal PC</span>
+          <ul><li>Hardware scan + all speed tests</li><li>12 s graphics test, 1 GB RAM check, 512 MB drive test</li><li>45-second oven (stress) test</li><li>Hands-on checks optional at the end</li></ul>
         </button>
         <button class="card-pick mode-card ${state.mode === 'full' ? 'selected' : ''}" data-mode="full">
           <span class="check">✓</span><span class="emoji">🍗</span><span class="name">Full inspection</span><span class="time">About 5 minutes + hands-on</span>
-          <ul><li>Longer, deeper RAM, drive & graphics tests</li><li>2-minute oven test: catches hidden overheating</li><li>Guided keyboard, screen, speaker, camera & port checks</li><li>Recommended if you’re about to pay</li></ul>
+          <ul><li><b>Extra:</b> graphics memory error test (catches worn / ex-mining cards)</li><li><b>Extra:</b> 2 GB drive test + every byte read back to check for corruption</li><li>30 s graphics test with stutter & heat tracking, 6-pattern RAM test</li><li>2-minute oven test: catches overheating that shows up late</li><li>Guided hands-on checks incl. battery runtime</li><li>Recommended if you’re about to pay</li></ul>
         </button>
       </div>
       <div class="section" id="admin-slot">${adminBanner(state.sys?.isAdmin)}</div>
@@ -165,7 +195,7 @@ async function showMode() {
           <button class="btn sm" id="apps-all" hidden>Close all</button>
         </div>
         <div class="app-list" id="apps"></div>
-        <p class="faint small" id="apps-note" hidden>Closing works like clicking the app’s ✕. Save anything important first. If an app refuses, you’ll get a “Force close” button.</p>
+        <p class="faint small" id="apps-note" hidden>⚠️ Closing really shuts the app down, background helpers included. Anything unsaved in it is lost, so save first.</p>
       </div>
       <div class="footer-bar">
         <button class="btn ghost" id="back">← Back</button>
@@ -228,7 +258,9 @@ function renderApps() {
         <div class="nm">${a.name}</div>
         <div class="faint small">${a.kind === 'miner' ? 'Mining crypto on this PC. Big red flag. ' : ''}Using ${a.cpuPct}% CPU · ${memLabel(a.memMB)} RAM${a.count > 1 ? ` · ${a.count} processes` : ''}</div>
       </div>
-      <button class="btn sm ${a.force ? 'bad' : ''}" data-close="${a.id}">${a.force ? 'Force close' : 'Close'}</button>
+      ${a.stuck
+        ? html`<span class="faint small" title="This app runs with admin rights. Use “Restart as admin” above, or close it yourself.">🔒 Needs admin to close</span>`
+        : html`<button class="btn sm" data-close="${a.id}">Close</button>`}
     </div>`)}`);
   $$('[data-close]', list).forEach((b) => (b.onclick = () => closeOne(b.dataset.close)));
 }
@@ -237,43 +269,86 @@ let appsScan = null;
 function refreshApps() {
   state.busyApps = null;
   renderApps();
+  const t = performance.now();
+  logEv('apps.scan.start');
   appsScan = api
     .busyApps()
     .catch(() => [])
     .then((apps) => {
       apps.filter((a) => a.kind === 'miner').forEach((a) => state.minersSeen.add(a.name));
       state.busyApps = apps;
+      logEv('apps.scan.done', { ms: Math.round(performance.now() - t), apps: apps.map((a) => `${a.name} cpu=${a.cpuPct}% mem=${a.memMB}MB`) });
       renderApps();
     });
   return appsScan;
 }
+
+function startSysScan() {
+  const t = performance.now();
+  logEv('sys.scan.start');
+  sysPromise = api
+    .systemInfo()
+    .then((s) => {
+      state.sys = s;
+      state.scanSec = (performance.now() - t) / 1000;
+      logEv('sys.scan.done', { ms: Math.round(performance.now() - t), psOk: s.psOk, isAdmin: s.isAdmin });
+      return s;
+    })
+    .catch((e) => {
+      logEv('sys.scan.error', { message: String(e?.message || e) });
+      return null;
+    });
+  return sysPromise;
+}
+
 // Scan at launch so everything is ready by the time the user reaches the start screen.
 // Background apps first (quick), then the full hardware scan.
 refreshApps();
-sysPromise = api.systemInfo().then((s) => (state.sys = s)).catch(() => null);
+startSysScan();
 
-async function closeOne(id) {
+// Closing really ends the apps (tray apps like Steam ignore a polite "close"), so warn once.
+let closeWarned = false;
+async function confirmClose(names) {
+  if (closeWarned) return true;
+  const ok = await modal('Close these apps?', (body, actions, close) => {
+    body.innerHTML = String(html`
+      <p>This shuts down <b>${names.join(', ')}</b> right away, including their background helpers.</p>
+      <p>⚠️ <b>Anything unsaved in them will be lost</b>: open documents, unsaved game progress, downloads in progress, browser tabs that don’t restore.</p>
+      <p class="muted small">Save your stuff first if this is your own PC. On a seller’s PC, ask them first.</p>`);
+    actions.innerHTML = '<button class="btn ghost">Cancel</button><button class="btn bad">Close them</button>';
+    actions.children[0].onclick = () => close(false);
+    actions.children[1].onclick = () => close(true);
+  });
+  if (ok) closeWarned = true;
+  return !!ok;
+}
+
+async function closeOne(id, { skipConfirm = false } = {}) {
   const a = state.busyApps?.find((x) => x.id === id);
   if (!a) return false;
+  if (!skipConfirm && !(await confirmClose([a.name]))) return false;
   const btn = $(`[data-close="${id}"]`);
   if (btn) {
     btn.disabled = true;
     btn.textContent = 'Closing…';
   }
-  const res = await api.closeApp(id, !!a.force);
+  const res = await api.closeApp(id);
+  logEv('apps.close', { app: a.name, ok: res.ok, needsAdmin: !!res.needsAdmin });
   if (res.ok) {
     state.busyApps = state.busyApps.filter((x) => x.id !== id);
     toast(`Closed ${a.name} 🧹`);
   } else {
-    a.force = true;
-    toast(`${a.name} didn’t want to close. Use “Force close” (unsaved work in it will be lost).`, 4500);
+    a.stuck = true;
+    toast(`Couldn’t close ${a.name}: it’s running with admin rights. Restart this app as admin, or close it yourself.`, 5500);
   }
   renderApps();
   return res.ok;
 }
 
 async function closeAllApps() {
-  for (const a of [...(state.busyApps || [])]) if (!a.force) await closeOne(a.id);
+  const open = (state.busyApps || []).filter((a) => !a.stuck);
+  if (!open.length || !(await confirmClose(open.map((a) => a.name)))) return;
+  for (const a of open) await closeOne(a.id, { skipConfirm: true });
 }
 
 // If apps are still open, offer to close them before cooking.
@@ -290,15 +365,18 @@ async function startWithCleanKitchen() {
   const open = state.busyApps || [];
   if (open.length) {
     const choice = await modal('Still stuff running in the background', (body, actions, close) => {
-      body.innerHTML = String(html`<p>These are still open and will make the results less accurate:</p><p><b>${open.map((a) => a.name).join(', ')}</b></p>`);
+      body.innerHTML = String(html`<p>These are still open and will make the results less accurate:</p><p><b>${open.map((a) => a.name).join(', ')}</b></p><p class="muted small">⚠️ Closing shuts them down right away. Anything unsaved in them is lost.</p>`);
       actions.innerHTML = '<button class="btn ghost">Start anyway</button><button class="btn primary">🧹 Close them &amp; start</button>';
       actions.children[0].onclick = () => close('anyway');
-      actions.children[1].onclick = () => close('close');
+      actions.children[1].onclick = () => {
+        closeWarned = true; // this dialog already warned about unsaved work
+        close('close');
+      };
     });
     if (!choice) return;
     if (choice === 'close') {
       await closeAllApps();
-      if (state.busyApps?.length) return toast('Some apps didn’t close. Force-close them, or press Start again to go anyway.', 5000);
+      if (state.busyApps?.length) return toast('Some apps need admin rights to close. Close them yourself, or press Start again to go anyway.', 5500);
     }
   }
   state.bgAtStart = (state.busyApps || []).map((a) => a.name);
@@ -306,23 +384,30 @@ async function startWithCleanKitchen() {
 }
 
 // ---------------------------------------------------------------- Running
+// sub/subFull: what the step does in quick / full mode. deepOnly steps only run in the full inspection.
 const STEPS = [
-  { id: 'scan', ico: '📋', label: 'Reading the menu', sub: 'Hardware scan', quips: QUIPS.scan, w: 8 },
-  { id: 'cpu', ico: '🧂', label: 'Seasoning the CPU', sub: 'Processor speed', quips: QUIPS.cpu, w: 11 },
-  { id: 'gpu', ico: '🍳', label: 'Grilling the graphics', sub: '3D test & FPS', quips: QUIPS.gpu, w: 14, wFull: 32 },
-  { id: 'hz', ico: '🖥️', label: 'Timing the screen', sub: 'Refresh rate', quips: ['Counting how often the screen blinks…'], w: 2 },
-  { id: 'ram', ico: '🍴', label: 'Poking the RAM', sub: 'Memory errors', quips: QUIPS.ram, w: 8, wFull: 16 },
-  { id: 'disk', ico: '🥫', label: 'Raiding the pantry', sub: 'Storage speed', quips: QUIPS.disk, w: 7, wFull: 14 },
-  { id: 'stress', ico: '🔥', label: 'The Oven Test', sub: 'Heat & stability', quips: QUIPS.stress, w: 47, wFull: 122 },
+  { id: 'scan', ico: '📋', label: 'Reading the menu', sub: 'Hardware scan', quips: QUIPS.scan },
+  { id: 'cpu', ico: '🧂', label: 'Seasoning the CPU', sub: 'Processor speed', quips: QUIPS.cpu },
+  { id: 'gpu', ico: '🍳', label: 'Grilling the graphics', sub: '12 s 3D test & FPS', subFull: '30 s 3D test, heat & stutter', quips: QUIPS.gpu },
+  { id: 'vram', ico: '🧊', label: 'Checking the freezer', sub: 'Graphics memory errors', quips: QUIPS.vram, deepOnly: true },
+  { id: 'hz', ico: '🖥️', label: 'Timing the screen', sub: 'Refresh rate', quips: ['Counting how often the screen blinks…'] },
+  { id: 'ram', ico: '🍴', label: 'Poking the RAM', sub: '2 patterns, 1 GB', subFull: '6 patterns, up to 2 GB', quips: QUIPS.ram },
+  { id: 'disk', ico: '🥫', label: 'Raiding the pantry', sub: 'Storage speed', subFull: '2 GB sustained write + data check', quips: QUIPS.disk },
+  { id: 'stress', ico: '🔥', label: 'The Oven Test', sub: '45 s heat & stability', subFull: '2 min heat & stability', quips: QUIPS.stress },
 ];
 
 async function runAll() {
   const full = state.mode === 'full';
+  const expected = EXPECTED_STEP_SEC[full ? 'full' : 'quick'];
+  const steps = STEPS.filter((s) => full || !s.deepOnly);
   state.results = {};
   state.cancelled = false;
   state.running = true;
-  const weights = STEPS.map((s) => (full && s.wFull) || s.w);
+  const weights = steps.map((s) => Math.max(2, expected[s.id] || 5));
   const totalW = weights.reduce((a, b) => a + b, 0);
+  const timing = { steps: [], totalSec: 0, expectedSec: steps.reduce((a, s) => a + (expected[s.id] || 0), 0) };
+  const runStart = performance.now();
+  logEv('run.start', { mode: state.mode, purposes: [...state.purposes], claims: state.claims, openApps: state.bgAtStart });
 
   show(html`
     <section class="screen">
@@ -338,7 +423,7 @@ async function runAll() {
       <p class="muted small" style="margin-top:8px" id="overall-lbl">Starting…</p>
       <div class="run-layout">
         <ol class="run-list">
-          ${STEPS.map((s) => html`<li class="run-item" data-step="${s.id}"><span class="ico">${s.ico}</span><span><div class="lbl">${s.label}</div><div class="sub">${s.sub}</div></span><span class="state"></span></li>`)}
+          ${steps.map((s) => html`<li class="run-item" data-step="${s.id}"><span class="ico">${s.ico}</span><span><div class="lbl">${s.label}${full && (s.deepOnly || s.subFull) ? html`<span class="tag">DEEP</span>` : ''}</div><div class="sub">${(full && s.subFull) || s.sub}</div></span><span class="state"></span></li>`)}
         </ol>
         <div class="card stage">
           <div class="stage-head"><h2 id="stage-title"></h2><span class="muted small" id="stage-meta"></span></div>
@@ -360,25 +445,34 @@ async function runAll() {
   const setOverall = (stepFrac, i) => {
     const pct = ((doneW + weights[i] * Math.min(1, stepFrac)) / totalW) * 100;
     $('#overall').style.width = `${pct}%`;
-    const secsLeft = Math.max(0, Math.round((totalW - doneW - weights[i] * stepFrac) * 1.05));
+    // Scale the estimate by how fast this PC has been so far compared to a normal one.
+    const doneExp = timing.steps.reduce((a, x) => a + (x.expected || 0), 0);
+    const doneAct = timing.steps.reduce((a, x) => a + x.sec, 0);
+    const pace = doneExp > 5 ? Math.max(1, doneAct / doneExp) : 1;
+    const secsLeft = Math.max(0, Math.round((totalW - doneW - weights[i] * stepFrac) * pace));
     $('#overall-lbl').textContent = `${Math.round(pct)}% cooked · about ${secsLeft > 90 ? `${Math.round(secsLeft / 60)} minutes` : `${secsLeft} seconds`} left`;
   };
 
-  for (let i = 0; i < STEPS.length; i++) {
-    const step = STEPS[i];
+  for (let i = 0; i < steps.length; i++) {
+    const step = steps[i];
     if (state.cancelled) break;
     const li = $(`[data-step="${step.id}"]`);
     li.classList.add('active');
     $('#stage-title').textContent = `${step.ico} ${step.label}`;
-    $('#stage-meta').textContent = step.sub;
+    $('#stage-meta').textContent = (full && step.subFull) || step.sub;
     $('#stage-bar').style.width = '0%';
     const quip = $('#quip');
     quip.textContent = step.quips[0];
+    const stepStart = performance.now();
+    const exp = expected[step.id] || 5;
     clearInterval(quipTimer);
     quipTimer = setInterval(() => {
       quip.style.opacity = '0';
       setTimeout(() => {
-        quip.textContent = pick(step.quips);
+        // Way slower than a normal PC? Say so: that's a finding in itself.
+        const slow = (performance.now() - stepStart) / 1000 > exp * 2 + 5;
+        quip.textContent = slow ? pick(QUIPS.slow) : pick(step.quips);
+        quip.classList.toggle('slow-note', slow);
         quip.style.opacity = '1';
       }, 300);
     }, 4000);
@@ -387,26 +481,45 @@ async function runAll() {
       setOverall(f, i);
     };
     progress(0);
+    logEv(`step.${step.id}.start`);
     try {
       await STEP_RUNNERS[step.id]({ full, progress, visual: $('#visual') });
     } catch (e) {
       console.error(e);
+      logEv(`step.${step.id}.error`, { message: String(e?.message || e), stack: String(e?.stack || '') });
       toast(`${step.label} hit a snag. Skipping it.`);
     }
+    const sec = (performance.now() - stepStart) / 1000;
+    timing.steps.push({ id: step.id, label: step.label, sec, expected: expected[step.id] || null });
+    logEv(`step.${step.id}.done`, { sec: Math.round(sec * 10) / 10, expectedSec: expected[step.id] || null, cancelled: state.cancelled, result: summarize(step.id) });
     li.classList.remove('active');
     li.classList.add('done');
-    $('.state', li).textContent = state.cancelled ? '' : '✓ Done';
+    $('.state', li).textContent = state.cancelled ? '' : sec > exp * 2 + 5 ? `🐌 ${Math.round(sec)}s` : '✓ Done';
     doneW += weights[i];
   }
   clearInterval(quipTimer);
   state.running = false;
   await api.endRun();
+  timing.totalSec = (performance.now() - runStart) / 1000;
+  timing.scanSec = state.scanSec ?? null;
+  state.results.timing = timing;
+  logEv('run.end', { totalSec: Math.round(timing.totalSec), expectedSec: timing.expectedSec, cancelled: state.cancelled });
 
   if (state.cancelled) {
     toast('Cooking stopped. Nothing was harmed.');
     return showMode();
   }
   showTaste();
+}
+
+// Short, log-friendly version of a step's result (big arrays left out; they're in the raw results).
+function summarize(id) {
+  const r = state.results;
+  const strip = (o) => (o ? Object.fromEntries(Object.entries(o).filter(([, v]) => !Array.isArray(v))) : null);
+  if (id === 'scan') return state.sys ? { cpu: state.sys.cpu.name, gpus: state.sys.gpus.map((g) => g.name), ramGB: state.sys.ram.installedGB } : null;
+  if (id === 'hz') return { measuredHz: r.measuredHz };
+  if (id === 'gpu') return { ...strip(r.gpu), gpuTemp: r.gpuTemp ?? null };
+  return strip(r[id === 'vram' ? 'vram' : id]);
 }
 
 const bigStat = (num, lbl) => html`<div class="big-stat"><div class="num">${num}</div><div class="lbl">${lbl}</div></div>`;
@@ -419,7 +532,7 @@ const STEP_RUNNERS = {
     const [sys] = await Promise.all([sysPromise, sleep(1500)]);
     clearInterval(t);
     if (!sys) {
-      sysPromise = api.systemInfo().then((s) => (state.sys = s));
+      await startSysScan();
       await sysPromise;
     }
     const s = state.sys;
@@ -457,13 +570,14 @@ const STEP_RUNNERS = {
   },
 
   async gpu({ full, progress, visual }) {
-    mount(visual, html`<canvas class="gpu"></canvas><div class="hud"><span class="pill" id="fps">Warming up the pan…</span><span class="pill">1920×1080 · egg-frying benchmark</span></div>`);
+    mount(visual, html`<canvas class="gpu"></canvas><div class="hud"><span class="pill" id="fps">Warming up the pan…</span><span class="pill" id="res-pill">1920×1080 · egg-frying benchmark</span></div>`);
     const seconds = full ? 30 : 12;
     const r = await runGpuBench($('canvas', visual), {
       seconds,
       isCancelled: () => state.cancelled,
       onUpdate: (u) => {
         $('#fps').textContent = `${Math.round(u.fps)} FPS`;
+        if (u.reduced) $('#res-pill').textContent = '960×540 (weak GPU, scaled to 1080p) · egg-frying benchmark';
         progress(u.elapsed / u.total);
       },
     });
@@ -477,13 +591,41 @@ const STEP_RUNNERS = {
     await sleep(900);
   },
 
+  async vram({ progress, visual }) {
+    const gpu = state.sys?.gpus.find((g) => g.discrete);
+    if (!gpu) {
+      mount(visual, bigStat('🤷', 'Built-in graphics use normal RAM, which the RAM test covers'));
+      state.results.vram = null;
+      await sleep(1200);
+      return;
+    }
+    // Fill about half the card's memory (max 2 GB) so the test is thorough but safe.
+    const mb = Math.min(2048, Math.max(256, Math.round(((gpu.vramGB || 2) * 1024 * 0.5) / 16) * 16));
+    mount(visual, bigStat('0%', `Filling ${fmt.mb(mb)} of video memory and checking it`));
+    const r = await runVramTest({
+      mb,
+      isCancelled: () => state.cancelled,
+      onProgress: (p) => {
+        progress(p);
+        const n = $('.num', visual);
+        if (n) n.textContent = `${Math.round(p * 100)}%`;
+      },
+    });
+    if (!r) return;
+    state.results.vram = r;
+    progress(1);
+    mount(visual, r.error && !r.testedMB ? bigStat('😬', r.error) : bigStat(r.errors ? `${fmt.num(r.errors)} ❌` : r.errors === 0 ? '0 errors ✅' : '⚠️', `${fmt.mb(r.testedMB)} of video memory checked`));
+    await sleep(900);
+  },
+
   async hz({ progress, visual }) {
     mount(visual, bigStat('…', 'Hz'));
     progress(0.3);
     const hz = await measureRefreshRate(2000);
-    state.results.measuredHz = hz;
+    // Under 20 Hz means Windows was throttling a hidden/covered window, not a real screen rate.
+    state.results.measuredHz = hz >= 20 ? hz : null;
     progress(1);
-    mount(visual, bigStat(`${hz} Hz`, 'Measured on the screen this window is on'));
+    mount(visual, hz >= 20 ? bigStat(`${hz} Hz`, 'Measured on the screen this window is on') : bigStat('🤷', 'Couldn’t measure (window was hidden). Using what Windows reports.'));
     await sleep(700);
   },
 
@@ -500,7 +642,7 @@ const STEP_RUNNERS = {
     if (!r) return;
     state.results.ram = r;
     progress(1);
-    mount(visual, r.skipped ? bigStat('🤷', 'Not enough free memory to test safely') : bigStat(r.errors ? `${r.errors} ❌` : '0 errors ✅', `${fmt.gb(r.mb / 1024)} of RAM checked`));
+    mount(visual, r.skipped ? bigStat('🤷', 'Not enough free memory to test safely') : bigStat(r.errors ? `${r.errors} ❌` : '0 errors ✅', `${fmt.mb(r.mb)} of RAM checked`));
     await sleep(900);
   },
 
@@ -572,7 +714,7 @@ function showTaste() {
         : 'The automatic tests are done. These quick hands-on checks catch the stuff software can’t see. Totally optional.'}</p>
 
       <div class="grid cols-3 section">
-        ${HANDS_ON.map((t) => html`
+        ${HANDS_ON.filter((t) => !t.laptopOnly || state.sys.system.isLaptop).map((t) => html`
           <div class="card test-card">
             <div class="top"><span class="emoji">${t.emoji}</span><span class="name">${t.name}</span>
               <span class="result ${state.handsOn[t.id]?.result || ''}">${resultLabel[state.handsOn[t.id]?.result] || 'Not done'}</span></div>
@@ -607,6 +749,7 @@ function showTaste() {
       const test = HANDS_ON.find((t) => t.id === b.dataset.test);
       const res = await test.run();
       if (res) state.handsOn[test.id] = res;
+      logEv(`handsOn.${test.id}`, res || { result: 'closed' });
       const y = app.scrollTop;
       showTaste();
       app.scrollTop = y;
@@ -638,22 +781,69 @@ function showVerdict() {
     miners: [...state.minersSeen],
   };
   const a = analyze(input);
+  logEv('verdict', { overall: a.score, condition: a.condition, power: a.power, headline: a.headline });
   show(renderResults(a, input), 'verdict');
   animateResults(app, a.score);
 
+  const slug = (state.sys.system.model || 'pc').replace(/[^a-z0-9]+/gi, '-').toLowerCase();
   $('#save-report').onclick = async () => {
-    const name = `is-it-cooked-${(state.sys.system.model || 'pc').replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.html`;
-    const path = await api.saveReport(buildReport(a, input), name);
+    const path = await api.saveReport(buildReport(a, input), `is-it-cooked-${slug}.html`);
+    logEv('export.report', { saved: !!path });
     if (path) toast('Report saved and opened. Show it to the seller 😏');
+  };
+  $('#save-analytics').onclick = async () => {
+    logEv('export.analytics');
+    const text = JSON.stringify(await buildAnalytics(a, input), null, 2);
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+    const path = await api.saveAnalytics(text, `is-it-cooked-analytics-${slug}-${stamp}.json`);
+    if (path) toast('Analytics log saved. Feed it to a nerd (or an AI) 🤓');
   };
   $('#again').onclick = () => {
     state.handsOn = {};
     state.sniff = null;
     refreshApps();
-    sysPromise = api.systemInfo().then((s) => (state.sys = s)).catch(() => null);
+    startSysScan();
     showPick();
   };
   $$('[data-settings]').forEach((b) => (b.onclick = () => api.openSettings(b.dataset.settings)));
+}
+
+// ---------------------------------------------------------------- Analytics export
+// Everything we know about the run, for a human expert or an AI to dig through. Not pretty on purpose.
+async function buildAnalytics(a, input) {
+  const s = (ms) => (ms / 1000).toFixed(3).padStart(8);
+  const timeline = LOG.map((e, i) => {
+    const gap = i ? e.t - LOG[i - 1].t : 0;
+    return `[+${s(e.t)}s] (+${s(gap)}s) ${e.ev}${e.data !== undefined ? ` ${JSON.stringify(e.data)}` : ''}`;
+  });
+  const results = { ...state.results };
+  delete results.timing;
+  return {
+    format: 'is-it-cooked-analytics/1',
+    generatedAt: new Date().toISOString(),
+    app: await appInfo,
+    session: { mode: input.mode, purposes: input.purposes, listingClaims: input.claims, sessionSec: Math.round((performance.now() - T0) / 1000) },
+    verdict: {
+      overall: a.score,
+      condition: a.condition,
+      power: a.power,
+      powerTier: a.powerTier?.label ?? null,
+      doneness: a.doneness.label,
+      headline: a.headline,
+      scoring: 'overall = 0.55 × condition + 0.45 × power. condition = 100 − finding penalties (capped by critical findings). power = weighted log-scale of CPU multi (35%), CPU single (20%), GPU tier (25%), RAM (10%), boot drive type (10%).',
+    },
+    metrics: a.m,
+    purposes: a.purposes,
+    findings: a.findings.map(({ sev, area, title, detail, penalty, cap, cost }) => ({ sev, area, title, detail, penalty, cap, cost })),
+    timing: state.results.timing || null,
+    timeline,
+    system: state.sys,
+    results,
+    handsOn: state.handsOn,
+    sniffTest: (state.sniff || []).map((i) => ({ id: i.id, question: i.q, answer: i.answer })),
+    backgroundApps: { atStart: state.bgAtStart, lastScan: state.busyApps, minersSeen: [...state.minersSeen] },
+    rawEvents: LOG,
+  };
 }
 
 showWelcome();

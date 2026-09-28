@@ -1,13 +1,16 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, session, powerSaveBlocker } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
-const { collectSystemInfo, listUsb, gpuTemps } = require('./src/main/system');
+const { collectSystemInfo, listUsb, gpuTemps, batteryNow } = require('./src/main/system');
 const bench = require('./src/main/bench');
 const { runPS } = require('./src/main/ps');
 const { listBusyApps, closeApp } = require('./src/main/apps');
 
 // Laptops with two GPUs: make sure the graphics test runs on the real one.
 app.commandLine.appendSwitch('force_high_performance_gpu');
+// Keep full speed even when other windows cover ours, or the screen/GPU tests measure the wrong thing.
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
 
 let win;
 
@@ -59,7 +62,7 @@ ipcMain.handle('sys:usb', () => listUsb());
 ipcMain.handle('sys:gpuTemps', () => gpuTemps());
 // Our own Electron processes are never offered for closing.
 ipcMain.handle('apps:list', () => queued(() => listBusyApps(app.getAppMetrics().map((m) => m.pid))));
-ipcMain.handle('apps:close', (_e, id, force) => closeApp(String(id), !!force));
+ipcMain.handle('apps:close', (_e, id) => closeApp(String(id)));
 
 // Keep the PC (and screen) awake while it cooks.
 let blocker = null;
@@ -97,6 +100,30 @@ ipcMain.handle('app:restartAdmin', async () => {
     return true;
   }
   return false;
+});
+
+ipcMain.handle('app:info', () => ({
+  version: app.getVersion(),
+  electron: process.versions.electron,
+  chrome: process.versions.chrome,
+  node: process.versions.node,
+  packaged: app.isPackaged,
+  portable: !!process.env.PORTABLE_EXECUTABLE_FILE,
+}));
+
+ipcMain.handle('sys:battery', () => batteryNow());
+
+// Detailed log for analysis: raw data, timings, everything. Saved as JSON.
+ipcMain.handle('report:saveAnalytics', async (_e, text, suggestedName) => {
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    title: 'Save the analytics log',
+    defaultPath: path.join(app.getPath('documents'), suggestedName || 'is-it-cooked-analytics.json'),
+    filters: [{ name: 'JSON log', extensions: ['json'] }],
+  });
+  if (canceled || !filePath) return null;
+  fs.writeFileSync(filePath, text, 'utf8');
+  shell.showItemInFolder(filePath);
+  return filePath;
 });
 
 ipcMain.handle('report:save', async (_e, html, suggestedName) => {

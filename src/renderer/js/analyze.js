@@ -1,12 +1,36 @@
 // Turns raw test results into plain-English findings, a freshness score and per-component summaries.
 import { effectiveGpuScore } from './gpuTiers.js';
 import { evaluatePurpose } from './profiles.js';
-import { DONENESS } from './copy.js';
+import { DONENESS, POWER, OLD_VERDICT } from './copy.js';
 import { fmt } from './ui.js';
 
 // Our WebGL egg scene: roughly this many FPS at 1080p per GPU-tier point.
 // Calibrated on a laptop GTX 1650 (tier ~8).
-const GPU_FPS_PER_POINT = 2.6;
+const GPU_FPS_PER_POINT = 3.4;
+
+// How long a normal modern PC takes for each step (seconds), used to spot a PC that struggles
+// just running the test. Measured on a 2020 mid-range gaming laptop.
+export const EXPECTED_STEP_SEC = {
+  quick: { scan: 12, cpu: 12, gpu: 15, vram: 0, hz: 3, ram: 6, disk: 6, stress: 48 },
+  full: { scan: 12, cpu: 12, gpu: 33, vram: 25, hz: 3, ram: 12, disk: 40, stress: 123 },
+};
+
+// Log-scale 0–100 between a "bottom" and "top" value.
+const logScore = (v, lo, hi) => (v == null || v <= 0 ? null : Math.max(0, Math.min(100, ((Math.log(v) - Math.log(lo)) / (Math.log(hi) - Math.log(lo))) * 100)));
+
+// Power: how capable the hardware is today, independent of its condition.
+// 100 ≈ current high-end desktop, 50 ≈ mid-range gaming laptop from 2020, under 20 ≈ potato.
+export function computePower(m) {
+  const parts = [
+    [logScore(m.cpuMulti, 1500, 25000), 0.35],
+    [logScore(m.cpuSingle, 400, 2200), 0.2],
+    [(Math.log(1 + (m.gpuScore || 0)) / Math.log(101)) * 100, 0.25],
+    [m.ramGB >= 32 ? 100 : m.ramGB >= 16 ? 75 : m.ramGB >= 8 ? 40 : m.ramGB >= 4 ? 10 : 0, 0.1],
+    [m.bootKind === 'nvme' ? 100 : m.bootKind === 'ssd' ? 75 : m.bootKind === 'hdd' ? 15 : null, 0.1],
+  ].filter(([v]) => v != null);
+  const w = parts.reduce((a, [, wt]) => a + wt, 0);
+  return w ? Math.round(parts.reduce((a, [v, wt]) => a + v * wt, 0) / w) : null;
+}
 
 export function buildMetrics(s) {
   const sys = s.sys;
@@ -180,7 +204,7 @@ export function analyze(s) {
   const r = s.ram;
   if (r && !r.skipped) {
     if (r.errors > 0) add({ sev: 'critical', area: 'ram', penalty: 45, cap: 30, title: 'Memory errors found', detail: `${r.errors.toLocaleString('en-US')} values came back wrong. Faulty RAM causes crashes, corrupted files and blue screens.`, fix: 'Reseat or replace the faulty RAM stick.', cost: 'mid', ask: 'Has it had crashes or blue screens?' });
-    else add({ sev: 'good', area: 'ram', title: 'Memory test passed', detail: `Wrote and verified ${fmt.gb(r.mb / 1024)} of patterns with zero errors.` });
+    else add({ sev: 'good', area: 'ram', title: 'Memory test passed', detail: `Wrote and verified ${fmt.mb(r.mb)} of patterns with zero errors.` });
   }
   const sticks = sys.ram.sticks;
   const slowSticks = sticks.filter((x) => x.ratedMHz && x.runningMHz && x.ratedMHz > x.runningMHz * 1.1);
@@ -222,9 +246,21 @@ export function analyze(s) {
   }
   if (m.bootKind === 'hdd') add({ sev: 'warn', area: 'storage', penalty: 8, title: 'Windows is on a slow hard drive', detail: 'Boot-up, apps and games will all feel sluggish.', fix: 'An SSD is the best cheap upgrade ever. Night and day difference.', cost: 'cheap' });
   const dk = s.disk;
+  // Fast at first, then a collapse once the SSD's cache is full.
+  const cliff = dk && !dk.error && dk.deep && dk.maxMBs && dk.minMBs < 150 && dk.minMBs < dk.maxMBs * 0.25;
   if (dk && !dk.error) {
-    if (m.bootKind === 'nvme' && dk.writeMBs < 250) add({ sev: 'warn', area: 'storage', penalty: 6, title: 'The SSD is slower than it should be', detail: `Wrote at ${dk.writeMBs} MB/s. A healthy NVMe drive usually does 1000+ MB/s. Could be nearly full, overheating or a budget drive.`, cost: 'cheap' });
+    if (m.bootKind === 'nvme' && dk.writeMBs < 250 && !cliff) add({ sev: 'warn', area: 'storage', penalty: 6, title: 'The SSD is slower than it should be', detail: `Wrote at ${dk.writeMBs} MB/s. A healthy NVMe drive usually does 1000+ MB/s. Could be nearly full, overheating or a budget drive.`, cost: 'cheap' });
     if (dk.syncIops < 60) add({ sev: 'warn', area: 'storage', penalty: 5, title: 'Drive responds slowly to small tasks', detail: `Only ${dk.syncIops} small saves per second. Windows will feel laggy.`, cost: 'cheap' });
+    if (dk.verifyErrors > 0) {
+      add({ sev: 'critical', area: 'storage', penalty: 35, cap: 35, title: 'Data came back corrupted from the drive', detail: `${dk.verifyErrors} of the blocks we wrote came back different when read. The drive, its cable or the RAM is damaging data. Files will get corrupted.`, fix: 'Don’t trust this drive with anything important.', cost: 'mid', ask: 'Have files ever gone missing or refused to open?' });
+    } else if (dk.verifyErrors === 0) {
+      add({ sev: 'good', area: 'storage', title: 'Drive data integrity check passed', detail: `Wrote ${fmt.mb(dk.sizeMB)} and read every byte back correctly.` });
+    }
+    if (cliff) {
+      add({ sev: 'warn', area: 'storage', penalty: 6, title: 'Drive slows way down on big copies',
+        detail: `It started at ${fmt.num(dk.maxMBs)} MB/s and fell to ${fmt.num(dk.minMBs)} MB/s once its fast cache filled up. Copying big files or installing games will crawl. Common on budget SSDs, and worse when the drive is nearly full.`,
+        fix: 'Freeing up space helps a bit. A better SSD fixes it.', cost: 'cheap' });
+    }
   }
   const cVol = sys.volumes.find((v) => /^c:/i.test(v.mount));
   if (cVol && cVol.usedPct >= 90) add({ sev: 'info', area: 'storage', penalty: 1, title: `C: drive is ${cVol.usedPct}% full`, detail: `Only ${fmt.gb(cVol.freeGB)} free. A full drive slows everything down.`, fix: 'Clear out junk or ask the seller to wipe it.', cost: 'free' });
@@ -252,6 +288,7 @@ export function analyze(s) {
     else if (b.healthPct < 80) add({ sev: 'info', area: 'battery', penalty: 3, title: 'Battery has some wear', detail: wear, cost: 'mid' });
     else add({ sev: 'good', area: 'battery', title: `Battery health ${b.healthPct}%`, detail: wear });
     if (b.cycles && b.cycles > 800) add({ sev: 'warn', area: 'battery', penalty: 5, title: `Battery has ${b.cycles} charge cycles`, detail: 'That’s a lot. Most laptop batteries are rated for 300–1000.', cost: 'mid' });
+    if (!b.plugged) add({ sev: 'info', area: 'app', title: 'Tested on battery power', detail: 'Laptops often run at half speed unplugged, so the scores here may be much lower than what it can really do. Plug the charger in and test again for the true numbers.' });
   } else if (m.isLaptop && !b.has) {
     add({ sev: 'warn', area: 'battery', penalty: 10, title: 'No battery detected', detail: 'This laptop didn’t report a battery. It may be dead, disconnected or missing.', cost: 'mid', ask: 'Does the battery hold a charge at all?' });
   }
@@ -275,7 +312,14 @@ export function analyze(s) {
     webcam: { area: 'ports', pen: 5, t: 'Webcam didn’t work', d: 'No picture from the camera.', cost: 'cheap' },
     usb: { area: 'ports', pen: 6, t: 'A USB port is dead', d: 'At least one port didn’t detect anything.', cost: 'mid' },
     touchpad: { area: 'ports', pen: 8, t: 'Touchpad / mouse buttons misbehave', d: 'Clicks or scrolling didn’t register properly.', cost: 'mid' },
+    battery: { area: 'battery', pen: 10, t: 'Charger or charging port problem', d: 'The laptop didn’t notice the charger being plugged back in.', cost: 'mid', ask: 'Does it always charge, or do you have to wiggle the cable?' },
   };
+  const rt = s.handsOn?.battery?.runtimeH;
+  if (rt != null && rt > 0) {
+    if (rt < 1) add({ sev: 'warn', area: 'battery', penalty: 8, title: `Battery lasts about ${Math.round(rt * 60)} minutes`, detail: 'Measured with light use while unplugged. You’ll basically need to stay near a socket.', cost: 'mid' });
+    else if (rt < 2.5) add({ sev: 'info', area: 'battery', title: `Battery lasts about ${rt} hours at light use`, detail: 'Measured while unplugged. Heavier use (games, video calls) drains it faster.' });
+    else add({ sev: 'good', area: 'battery', title: `Battery lasts about ${rt} hours at light use`, detail: 'Measured while unplugged.' });
+  }
   for (const [k, v] of Object.entries(s.handsOn || {})) {
     const h = HO[k];
     if (!h) continue;
@@ -292,20 +336,61 @@ export function analyze(s) {
   // ---- Listing
   F.push(...listingFindings(s.claims, s, m).map((f) => ({ penalty: 0, ...f })));
 
-  // ---- Score
+  // ---- Graphics memory (deep test)
+  const vr = s.vram;
+  if (vr?.errors > 0) {
+    add({ sev: 'critical', area: 'gpu', penalty: 30, cap: 40, title: 'The graphics card’s memory has errors',
+      detail: `${vr.errors.toLocaleString('en-US')} wrong values in ${fmt.mb(vr.testedMB)} of video memory. Expect glitches, colored artifacts and game crashes. Very common on worn-out or ex-mining cards.`,
+      ask: 'Was the graphics card ever used for crypto mining or overclocked?', cost: 'pricey' });
+  } else if (vr?.inconclusive) {
+    add({ sev: 'info', area: 'gpu', title: 'Graphics memory test couldn’t finish', detail: 'The graphics driver reset while we filled its memory. Can happen on low-memory cards; run the full inspection again to be sure.' });
+  } else if (vr && !vr.error) {
+    add({ sev: 'good', area: 'gpu', title: 'Graphics memory test passed', detail: `${fmt.mb(vr.testedMB)} of video memory written and checked twice, zero errors.` });
+  }
+  if (g && !g.error && g.frames > 50 && g.stutters / g.frames > 0.05) {
+    add({ sev: 'warn', area: 'gpu', penalty: 4, title: 'Graphics stutter', detail: `${g.stutters} of ${g.frames} frames took more than twice as long as normal. You’d feel that as hitches in games.`, fix: 'Update the graphics driver and close background apps.', cost: 'free' });
+  }
+
+  // ---- Did the PC struggle just running the test?
+  const t = s.timing;
+  if (t?.totalSec && t.expectedSec && t.totalSec > t.expectedSec * 1.6) {
+    add({ sev: 'warn', area: 'system', title: `This PC struggled just running the test 🐌`,
+      detail: `The automatic tests took ${fmtDuration(t.totalSec)}. A decent modern PC does the same in about ${fmtDuration(t.expectedSec)}. That slowness is what everyday use will feel like.` });
+  }
+  if (t?.scanSec > 40) {
+    add({ sev: 'info', area: 'system', title: `Even reading the hardware took ${Math.round(t.scanSec)} seconds`, detail: 'A modern PC does it in about 10. Old processors and hard drives make everything slow to start.' });
+  }
+
+  // ---- Scores
+  // Condition: is anything broken or worn out? Power: how capable is it today?
   const penalty = F.reduce((a, f) => a + (f.penalty || 0), 0);
-  let score = Math.max(0, 100 - penalty);
+  let condition = Math.max(0, 100 - penalty);
   const caps = F.filter((f) => f.cap != null).map((f) => f.cap);
-  if (caps.length) score = Math.min(score, ...caps);
-  score = Math.round(score);
+  if (caps.length) condition = Math.min(condition, ...caps);
+  condition = Math.round(condition);
+  const power = computePower(m);
+  const score = power == null ? condition : Math.round(condition * 0.55 + power * 0.45);
   const doneness = DONENESS.find((d) => score >= d.min);
+  const powerTier = power == null ? null : POWER.find((p) => power >= p.min);
+  // A healthy but ancient PC isn't "fresh": say so plainly.
+  const old = condition >= 60 && power != null ? OLD_VERDICT.find((o) => power < o.below) : null;
+  const headline = old?.headline || doneness.headline;
+  const sub = old?.sub || doneness.sub;
 
   const order = { critical: 0, warn: 1, info: 2, good: 3 };
   F.sort((a, b) => order[a.sev] - order[b.sev] || (b.penalty || 0) - (a.penalty || 0));
 
   const purposes = (s.purposes || []).map((id) => evaluatePurpose(id, m));
 
-  return { m, findings: F, score, doneness, purposes, components: components(s, m, F), questions: sellerQuestions(F, s) };
+  return { m, findings: F, score, condition, power, powerTier, doneness, headline, sub, purposes, components: components(s, m, F), questions: sellerQuestions(F, s) };
+}
+
+export function fmtDuration(sec) {
+  sec = Math.round(sec);
+  if (sec < 90) return `${sec} seconds`;
+  const m = Math.floor(sec / 60);
+  const r = sec % 60;
+  return r ? `${m} min ${r} s` : `${m} minutes`;
 }
 
 function sellerQuestions(F, s) {
@@ -375,7 +460,7 @@ function components(s, m, F) {
     plain: `${sys.ram.sticks.length} stick${sys.ram.sticks.length === 1 ? '' : 's'}${sys.ram.sticks[0]?.runningMHz ? ` running at ${sys.ram.sticks[0].runningMHz} MHz` : ''}.`,
     details: [
       ...sys.ram.sticks.map((x, i) => [`Stick ${i + 1}${x.slot ? ` (${x.slot})` : ''}`, `${x.sizeGB} GB · ${x.maker || '?'} · rated ${x.ratedMHz || '?'} / running ${x.runningMHz || '?'} MHz`]),
-      ['Memory test', s.ram ? (s.ram.skipped ? 'Skipped (not enough free RAM)' : `${fmt.gb(s.ram.mb / 1024)} checked, ${s.ram.errors} errors`) : '—'],
+      ['Memory test', s.ram ? (s.ram.skipped ? 'Skipped (not enough free RAM)' : `${fmt.mb(s.ram.mb)} checked, ${s.ram.errors} errors`) : '—'],
     ],
   });
   const internal = sys.disks.filter((d) => !d.usb);

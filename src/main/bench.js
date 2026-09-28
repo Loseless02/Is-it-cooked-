@@ -3,16 +3,15 @@ const os = require('node:os');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const si = require('systeminformation');
 const { streamPS, runPS } = require('./ps');
 
 const CPU_WORKER = path.join(__dirname, 'workers', 'cpu-worker.js');
 const RAM_WORKER = path.join(__dirname, 'workers', 'ram-worker.js');
 
 // Scale factors so scores land roughly on the Cinebench R23 scale people know
-// (calibrated on an i5-10300H: ~1150 single / ~5500 multi).
-const SINGLE_SCALE = 0.078;
-const MULTI_SCALE = 0.096;
+// (calibrated on an i5-10300H, plugged in and boosting: ~1150 single / ~5500 multi).
+const SINGLE_SCALE = 0.0472;
+const MULTI_SCALE = 0.0484;
 
 let cancelled = false;
 const liveWorkers = new Set();
@@ -58,9 +57,16 @@ async function cpuBench(onProgress) {
   onProgress?.({ phase: 'single', pct: 0 });
   await runCpuWorkers(1, 1200); // warm up turbo + JIT
   if (cancelled) return null;
-  const singleMs = 4000;
-  const single = await runCpuWorkers(1, singleMs, () => {});
-  if (cancelled) return null;
+  // Best of 3 short runs: on laptops Windows moves a lone thread between cores and parks them,
+  // so a single measurement can come out 30% low by bad luck.
+  const singleMs = 1400;
+  const singleRuns = [];
+  for (let i = 0; i < 3; i++) {
+    singleRuns.push((await runCpuWorkers(1, singleMs, () => {}))[0]);
+    if (cancelled) return null;
+  }
+  const single = [singleRuns.reduce((best, r) => (r.units > best.units ? r : best))];
+  single[0].errors = singleRuns.reduce((a, r) => a + r.errors, 0);
   onProgress?.({ phase: 'multi', pct: 0.45 });
   const multiMs = 5000;
   const multi = await runCpuWorkers(threads, multiMs);
@@ -110,9 +116,6 @@ while ($true) {
   if (cancelled) return null;
   loadStart = Date.now();
 
-  // Temperature from systeminformation (works on some machines without admin).
-  let siTempBusy = false;
-
   const timer = setInterval(() => {
     buckets.push(bucketUnits);
     bucketUnits = 0;
@@ -126,13 +129,6 @@ while ($true) {
       tempC: temps.length ? temps[temps.length - 1] : null,
       errors,
     });
-    if (!isAdmin && !siTempBusy && buckets.length % 3 === 1) {
-      siTempBusy = true;
-      si.cpuTemperature()
-        .then((t) => t.main && temps.push(t.main))
-        .catch(() => {})
-        .finally(() => (siTempBusy = false));
-    }
   }, 1000);
 
   await runCpuWorkers(threads, seconds * 1000, (u, e) => {
@@ -177,7 +173,7 @@ function freeMemMB() {
 function ramTest(quick, onProgress) {
   const mb = Math.max(256, Math.min(quick ? 1024 : 2048, Math.floor(freeMemMB() * 0.35)));
   return new Promise((resolve) => {
-    const w = new Worker(RAM_WORKER, { workerData: { mb, passes: quick ? 1 : 2 }, resourceLimits: { maxOldGenerationSizeMb: 64 } });
+    const w = new Worker(RAM_WORKER, { workerData: { mb, passes: quick ? 1 : 3 }, resourceLimits: { maxOldGenerationSizeMb: 64 } });
     liveWorkers.add(w);
     let done = false;
     const finish = (res) => {
@@ -196,38 +192,81 @@ function ramTest(quick, onProgress) {
   });
 }
 
+// Quick: 512 MB write + 2.5s of small synced writes.
+// Deep: 2 GB sustained write (catches SSDs whose speed collapses once their fast cache is full),
+// then every block is read back and compared, so silent data corruption shows up.
 async function diskTest(quick, isAdmin, onProgress) {
   const dir = os.tmpdir();
   const file = path.join(dir, `iic-disktest-${process.pid}.bin`);
-  const totalMB = quick ? 512 : 1024;
+  let totalMB = quick ? 512 : 2048;
+  try {
+    const st = await fs.promises.statfs(dir);
+    const freeMB = (st.bavail * st.bsize) / 1048576;
+    // Never fill more than a third of the free space.
+    totalMB = Math.max(64, Math.min(totalMB, Math.floor(freeMB / 3 / 64) * 64));
+  } catch {}
   const blockMB = 8;
+  const chunkMB = quick ? 64 : 128;
   const block = crypto.randomBytes(blockMB * 1048576);
-  const result = { drive: path.parse(dir).root.replace(/\\$/, ''), sizeMB: totalMB };
+  const result = { drive: path.parse(dir).root.replace(/\\$/, ''), sizeMB: totalMB, deep: !quick, series: [] };
+  const writeShare = quick ? 0.6 : 0.55;
   let fh;
   try {
-    fh = await fs.promises.open(file, 'w');
+    fh = await fs.promises.open(file, 'w+');
     const t0 = performance.now();
+    let chunkStart = performance.now();
     for (let written = 0; written < totalMB; written += blockMB) {
       if (cancelled) throw new Error('cancelled');
       await fh.write(block, 0, block.length, written * 1048576);
-      onProgress?.((written / totalMB) * 0.6);
+      if ((written + blockMB) % chunkMB === 0) {
+        await fh.datasync();
+        result.series.push(Math.round(chunkMB / ((performance.now() - chunkStart) / 1000)));
+        chunkStart = performance.now();
+      }
+      onProgress?.((written / totalMB) * writeShare);
     }
     await fh.sync();
     result.writeMBs = Math.round(totalMB / ((performance.now() - t0) / 1000));
+    if (result.series.length >= 4) {
+      const s = result.series;
+      const firstQ = s.slice(0, Math.ceil(s.length / 4));
+      const lastQ = s.slice(-Math.ceil(s.length / 4));
+      const avg = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+      result.minMBs = Math.min(...s);
+      result.maxMBs = Math.max(...s);
+      result.sustainedDropPct = Math.max(0, Math.round((1 - avg(lastQ) / avg(firstQ)) * 100));
+    }
+
+    if (!quick) {
+      // Read everything back and compare with what we wrote.
+      const back = Buffer.alloc(block.length);
+      let bad = 0;
+      for (let pos = 0; pos < totalMB; pos += blockMB) {
+        if (cancelled) throw new Error('cancelled');
+        await fh.read(back, 0, back.length, pos * 1048576);
+        if (!back.equals(block)) bad++;
+        onProgress?.(writeShare + (pos / totalMB) * 0.2);
+      }
+      result.verifyErrors = bad;
+    }
 
     // Small random writes, each forced to disk. This is what makes a PC feel snappy or sluggish.
     const small = crypto.randomBytes(4096);
     const blocks = (totalMB * 1048576) / 4096;
-    let ops = 0;
+    const lat = [];
     const t1 = performance.now();
-    while (performance.now() - t1 < 2500) {
+    while (performance.now() - t1 < (quick ? 2500 : 5000)) {
       if (cancelled) throw new Error('cancelled');
+      const s = performance.now();
       await fh.write(small, 0, 4096, Math.floor(Math.random() * blocks) * 4096);
       await fh.datasync();
-      ops++;
+      lat.push(performance.now() - s);
     }
-    result.syncIops = Math.round(ops / ((performance.now() - t1) / 1000));
-    onProgress?.(0.75);
+    result.syncIops = Math.round(lat.length / ((performance.now() - t1) / 1000));
+    lat.sort((a, b) => a - b);
+    result.latencyAvgMs = Math.round((lat.reduce((a, b) => a + b, 0) / lat.length) * 100) / 100;
+    result.latencyP99Ms = Math.round(lat[Math.floor(lat.length * 0.99)] * 100) / 100;
+    onProgress?.(0.85);
   } catch (e) {
     result.error = e.message;
   } finally {

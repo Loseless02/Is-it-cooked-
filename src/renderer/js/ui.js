@@ -73,6 +73,8 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export const fmt = {
   gb: (n) => (n == null ? '—' : n >= 1000 ? `${(n / 1000).toFixed(n % 1000 ? 1 : 0)} TB` : `${Math.round(n)} GB`),
+  // Megabytes: 512 → "512 MB", 2048 → "2 GB", 1446 → "1.4 GB"
+  mb: (mb) => (mb == null ? '—' : mb < 1024 ? `${Math.round(mb)} MB` : `${Math.round((mb / 1024) * 10) / 10} GB`),
   num: (n) => (n == null ? '—' : Math.round(n).toLocaleString('en-US')),
   hours: (h) => {
     if (h == null) return '—';

@@ -1,5 +1,6 @@
 import { html, raw, esc } from './ui.js';
 import { FIT, SEVERITY_ICON, COST, DONENESS } from './copy.js';
+import { renderStats, statsRows } from './stats.js';
 import { PURPOSES } from './profiles.js';
 import { fpsEstimates } from './gpuTiers.js';
 
@@ -28,18 +29,23 @@ export function renderResults(a, s) {
           <circle id="ring" cx="100" cy="100" r="88" fill="none" stroke="${d.color}" stroke-width="16" stroke-linecap="round"
             stroke-dasharray="${circ}" stroke-dashoffset="${circ}" data-target="${circ * (1 - a.score / 100)}" style="transition: stroke-dashoffset 1.4s cubic-bezier(.2,.8,.2,1)"/>
         </svg>
-        <div class="inner"><div><div class="n" id="score-n">0</div><div class="l">Freshness</div></div></div>
+        <div class="inner"><div><div class="n" id="score-n">0</div><div class="l">Overall</div></div></div>
       </div>
       <div>
         <div class="eyebrow">Is it cooked?</div>
-        <h1 class="headline">${d.headline}</h1>
-        <p class="sub">${d.sub}</p>
+        <h1 class="headline">${a.headline}</h1>
+        <p class="sub">${a.sub}</p>
+        <div class="two-scores">
+          <div class="mini-score"><div class="row"><span class="k">🩺 Condition</span><span class="spacer"></span><b>${a.condition}</b></div><div class="mini-bar"><div style="width:${a.condition}%;background:${DONENESS.find((x) => a.condition >= x.min).color}"></div></div><div class="faint small">Is anything broken or worn out?</div></div>
+          ${a.power != null ? html`<div class="mini-score"><div class="row"><span class="k">⚡ Power</span><span class="spacer"></span><b>${a.power}</b></div><div class="mini-bar"><div style="width:${a.power}%;background:${a.power >= 55 ? '#5ad38a' : a.power >= 35 ? '#ffc24a' : '#ff8a2e'}"></div></div><div class="faint small">${a.powerTier.emoji} ${a.powerTier.label}: ${a.powerTier.line}</div></div>` : ''}
+        </div>
         <div class="doneness">
           <div class="bar"><div class="marker" id="marker" style="left:0%" data-target="${100 - a.score}"></div></div>
           <div class="labels">${raw(DONENESS.map((x) => `<span class="${x === d ? 'cur' : ''}">${esc(x.label)}</span>`).join(''))}</div>
         </div>
         <div class="row" style="margin-top:22px">
           <button class="btn primary" id="save-report">📄 Save report</button>
+          <button class="btn" id="save-analytics" title="Detailed log with timings, specs and raw results. For nerds and AI.">🧾 Export analytics log</button>
           <button class="btn" id="again">🔁 Test again</button>
           <span class="muted small">${problems.length ? `${problems.length} thing${problems.length > 1 ? 's' : ''} to look at` : 'No problems found'} · ${s.mode === 'full' ? 'Full inspection' : 'Quick taste'}</span>
         </div>
@@ -102,6 +108,8 @@ export function renderResults(a, s) {
           </div>`)}
       </div>
     </div>
+
+    ${renderStats(a, s)}
 
     ${haggle.length ? html`
     <div class="section">
@@ -186,9 +194,11 @@ h1{font-size:40px;margin:0}h2{margin-top:36px;border-bottom:2px solid #f0dfcf;pa
 table{border-collapse:collapse;width:100%;font-size:14px}td{padding:6px 8px;border-bottom:1px solid #f0dfcf;vertical-align:top}
 .muted{color:#8a6d52}
 </style></head><body>
-<div class="hero"><div class="score">${a.score}<small>FRESHNESS</small></div><div><div class="muted">Is it cooked?</div><h1>${e(d.headline)}</h1><div>${e(d.sub)}</div>
+<div class="hero"><div class="score">${a.score}<small>OVERALL</small></div><div><div class="muted">Is it cooked?</div><h1>${e(a.headline)}</h1><div>${e(a.sub)}</div>
+<div class="muted" style="margin-top:6px">Condition ${a.condition}/100 · Power ${a.power ?? '—'}/100${a.powerTier ? ` (${e(a.powerTier.label)})` : ''}</div>
 <div class="muted" style="margin-top:8px">${e(sys.system.maker)} ${e(sys.system.model)} · ${e(sys.cpu.name)} · ${e(sys.gpus.map((g) => g.name).join(' + '))} · ${e(Math.round(sys.ram.installedGB))} GB RAM</div></div></div>
 ${purposes ? `<h2>Good for what you need?</h2><table>${purposes}</table>` : ''}
+<h2>The numbers</h2><table>${statsRows(a, s).map(([k, v]) => `<tr><td>${e(k)}</td><td>${e(v)}</td></tr>`).join('')}</table>
 <h2>Findings</h2>${findings || '<p>No findings.</p>'}
 <h2>Questions to ask the seller</h2><ol>${a.questions.map((q) => `<li>${e(q)}</li>`).join('')}</ol>
 <h2>Part by part</h2>${comps}
