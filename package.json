@@ -1,7 +1,7 @@
 {
   "name": "is-it-cooked",
   "productName": "Is It Cooked",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Used PC checker. Pick what you need the PC for, run the tests, find out if it's cooked.",
   "author": "Loseless02",
   "license": "MIT",

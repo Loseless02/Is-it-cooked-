@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, session, powerSaveBlocker } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, session, powerSaveBlocker, screen } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { collectSystemInfo, listUsb, gpuTemps, batteryNow } = require('./src/main/system');
@@ -15,11 +15,13 @@ app.commandLine.appendSwitch('disable-renderer-backgrounding');
 let win;
 
 function createWindow() {
+  // Sizes are in 100% pixels; a laptop at 150-200% has fewer of them, so fit the work area.
+  const area = screen.getPrimaryDisplay().workAreaSize;
   win = new BrowserWindow({
-    width: 1200,
-    height: 820,
-    minWidth: 920,
-    minHeight: 640,
+    width: Math.min(1200, area.width),
+    height: Math.min(820, area.height),
+    minWidth: Math.min(920, area.width),
+    minHeight: Math.min(640, area.height),
     backgroundColor: '#17120f',
     title: 'Is It Cooked?',
     icon: path.join(__dirname, 'src', 'renderer', 'assets', 'icon.png'),
