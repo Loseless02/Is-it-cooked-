@@ -26,8 +26,8 @@ contextBridge.exposeInMainWorld('iic', {
   setFullscreen: (on) => ipcRenderer.invoke('win:fullscreen', on),
   openSettings: (uri) => ipcRenderer.invoke('app:openSettings', uri),
   restartAsAdmin: () => ipcRenderer.invoke('app:restartAdmin'),
-  saveReport: (html, name) => ipcRenderer.invoke('report:save', html, name),
-  saveAnalytics: (text, name) => ipcRenderer.invoke('report:saveAnalytics', text, name),
+  saveReport: (html, name, labels) => ipcRenderer.invoke('report:save', html, name, labels),
+  saveAnalytics: (text, name, labels) => ipcRenderer.invoke('report:saveAnalytics', text, name, labels),
   appInfo: () => ipcRenderer.invoke('app:info'),
   battery: () => ipcRenderer.invoke('sys:battery'),
 });

@@ -1,3 +1,5 @@
+import { t, locale } from './i18n.js';
+
 // Tiny DOM helpers. `html` tagged template escapes interpolated values unless wrapped in raw().
 
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -71,15 +73,33 @@ export function modal(title, render) {
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Numbers follow the chosen language (1,234.5 in English, 1.234,5 in German and Turkish).
+const dec = (n, digits = 1) => Number(n).toLocaleString(locale(), { maximumFractionDigits: digits });
+
 export const fmt = {
-  gb: (n) => (n == null ? '—' : n >= 1000 ? `${(n / 1000).toFixed(n % 1000 ? 1 : 0)} TB` : `${Math.round(n)} GB`),
+  gb: (n) => (n == null ? '—' : n >= 1000 ? `${dec(n / 1000, n % 1000 ? 1 : 0)} TB` : `${Math.round(n)} GB`),
   // Megabytes: 512 → "512 MB", 2048 → "2 GB", 1446 → "1.4 GB"
-  mb: (mb) => (mb == null ? '—' : mb < 1024 ? `${Math.round(mb)} MB` : `${Math.round((mb / 1024) * 10) / 10} GB`),
-  num: (n) => (n == null ? '—' : Math.round(n).toLocaleString('en-US')),
+  mb: (mb) => (mb == null ? '—' : mb < 1024 ? `${Math.round(mb)} MB` : `${dec(mb / 1024)} GB`),
+  num: (n) => (n == null ? '—' : Math.round(n).toLocaleString(locale())),
+  dec,
   hours: (h) => {
     if (h == null) return '—';
-    if (h < 48) return `${h} hours`;
+    if (h < 48) return t('units.hours', h);
     const y = h / 8766;
-    return y >= 1 ? `${h.toLocaleString('en-US')} h (~${y.toFixed(1)} years of running)` : `${h.toLocaleString('en-US')} h (~${Math.round(h / 24)} days of running)`;
+    return y >= 1 ? t('units.hoursYears', fmt.num(h), dec(y)) : t('units.hoursDays', fmt.num(h), Math.round(h / 24));
   },
+  duration: (sec) => {
+    sec = Math.round(sec);
+    if (sec < 90) return t('units.seconds', sec);
+    const m = Math.floor(sec / 60);
+    const r = sec % 60;
+    return r ? t('units.minSec', m, r) : t('units.minutes', m);
+  },
+  date: (d) => new Date(d).toLocaleDateString(locale()),
+  dateTime: (d = new Date()) => new Date(d).toLocaleString(locale()),
 };
+
+// Hardware names that come from the scanner as neutral codes.
+const DISK_CODES = { 'NVMe SSD': 'nvme', 'SATA SSD': 'sata', 'Hard drive (HDD)': 'hdd', 'USB drive': 'usb' };
+export const diskKind = (kind) => t(`diskKind.${DISK_CODES[kind] || 'unknown'}`);
+export const displayName = (d) => d.name || t(d.builtin ? 'common.builtinScreen' : 'common.externalMonitor');

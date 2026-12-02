@@ -116,11 +116,11 @@ ipcMain.handle('app:info', () => ({
 ipcMain.handle('sys:battery', () => batteryNow());
 
 // Detailed log for analysis: raw data, timings, everything. Saved as JSON.
-ipcMain.handle('report:saveAnalytics', async (_e, text, suggestedName) => {
+ipcMain.handle('report:saveAnalytics', async (_e, text, suggestedName, labels = {}) => {
   const { canceled, filePath } = await dialog.showSaveDialog(win, {
-    title: 'Save the analytics log',
+    title: String(labels.title || 'Save the analytics log'),
     defaultPath: path.join(app.getPath('documents'), suggestedName || 'is-it-cooked-analytics.json'),
-    filters: [{ name: 'JSON log', extensions: ['json'] }],
+    filters: [{ name: String(labels.filter || 'JSON log'), extensions: ['json'] }],
   });
   if (canceled || !filePath) return null;
   fs.writeFileSync(filePath, text, 'utf8');
@@ -128,11 +128,11 @@ ipcMain.handle('report:saveAnalytics', async (_e, text, suggestedName) => {
   return filePath;
 });
 
-ipcMain.handle('report:save', async (_e, html, suggestedName) => {
+ipcMain.handle('report:save', async (_e, html, suggestedName, labels = {}) => {
   const { canceled, filePath } = await dialog.showSaveDialog(win, {
-    title: 'Save your Is It Cooked? report',
+    title: String(labels.title || 'Save your Is It Cooked? report'),
     defaultPath: path.join(app.getPath('documents'), suggestedName || 'is-it-cooked-report.html'),
-    filters: [{ name: 'Web page', extensions: ['html'] }],
+    filters: [{ name: String(labels.filter || 'Web page'), extensions: ['html'] }],
   });
   if (canceled || !filePath) return null;
   fs.writeFileSync(filePath, html, 'utf8');

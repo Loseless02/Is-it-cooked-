@@ -1,4 +1,5 @@
 // GPU test: renders a ray-marched frying pan with three eggs at 1920x1080 as fast as the GPU
+// Errors come back as codes (noWebgl, shader, driverCrash, driverReset), translated by the UI via gpuErr.<code>.
 // can go (no vsync cap: every frame is forced to finish with a 1-pixel readback).
 
 const VERT = `#version 300 es
@@ -141,7 +142,7 @@ const yieldNow = () => new Promise((r) => { queue.push(r); channel.port2.postMes
 
 export async function runGpuBench(canvas, { seconds = 12, onUpdate, isCancelled } = {}) {
   const gl = canvas.getContext('webgl2', { antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: false });
-  if (!gl) return { error: 'WebGL 2 is not available (graphics driver missing or broken?)' };
+  if (!gl) return { error: 'noWebgl' };
 
   let prog;
   try {
@@ -151,7 +152,7 @@ export async function runGpuBench(canvas, { seconds = 12, onUpdate, isCancelled 
     gl.linkProgram(prog);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
   } catch (e) {
-    return { error: `Shader failed: ${e.message}` };
+    return { error: 'shader', message: e.message };
   }
   gl.useProgram(prog);
   const uRes = gl.getUniformLocation(prog, 'uRes');
@@ -212,7 +213,7 @@ export async function runGpuBench(canvas, { seconds = 12, onUpdate, isCancelled 
       const recent = frameTimes.slice(-20);
       onUpdate?.({ fps: (1000 / (recent.reduce((a, b) => a + b, 0) / recent.length)) * scale, elapsed: (now - start) / 1000, total: seconds, reduced: scale < 1 });
     }
-    if (lost) return { error: 'The graphics driver crashed during the test (WebGL context lost). That’s a red flag.', driverCrash: true };
+    if (lost) return { error: 'driverCrash', driverCrash: true };
     if (isCancelled?.()) return null;
     await yieldNow();
   }
@@ -266,7 +267,7 @@ export async function runVramTest({ mb = 512, onProgress, isCancelled } = {}) {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 16;
   const gl = canvas.getContext('webgl2', { antialias: false, powerPreference: 'high-performance' });
-  if (!gl) return { error: 'WebGL 2 not available' };
+  if (!gl) return { error: 'noWebgl' };
   let lost = false;
   canvas.addEventListener('webglcontextlost', () => (lost = true), { once: true });
   let prog;
@@ -277,7 +278,7 @@ export async function runVramTest({ mb = 512, onProgress, isCancelled } = {}) {
     gl.linkProgram(prog);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
   } catch (e) {
-    return { error: e.message };
+    return { error: 'shader', message: e.message };
   }
   gl.useProgram(prog);
   const uSeed = gl.getUniformLocation(prog, 'uSeed');
@@ -348,7 +349,7 @@ export async function runVramTest({ mb = 512, onProgress, isCancelled } = {}) {
   for (const t of texs) gl.deleteTexture(t);
   const testedMB = fbs.length * 16;
   gl.getExtension('WEBGL_lose_context')?.loseContext();
-  if (lost) return { error: 'The graphics driver reset during the memory test.', testedMB, inconclusive: true };
+  if (lost) return { error: 'driverReset', testedMB, inconclusive: true };
   return { testedMB, passes, errors, seconds: Math.round((performance.now() - t0) / 100) / 10 };
 }
 

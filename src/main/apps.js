@@ -21,11 +21,11 @@ const KNOWN = {
   code: ['VS Code', '💻', 'dev'], devenv: ['Visual Studio', '💻', 'dev'], idea64: ['IntelliJ IDEA', '💻', 'dev'], pycharm64: ['PyCharm', '💻', 'dev'],
   'docker desktop': ['Docker Desktop', '🐳', 'dev'], vmware: ['VMware', '🖥️', 'dev'], virtualboxvm: ['VirtualBox', '🖥️', 'dev'],
   utorrent: ['uTorrent', '🧲', 'download'], qbittorrent: ['qBittorrent', '🧲', 'download'], bittorrent: ['BitTorrent', '🧲', 'download'],
-  onedrive: ['OneDrive (syncing)', '☁️', 'sync'], dropbox: ['Dropbox', '☁️', 'sync'], googledrivefs: ['Google Drive', '☁️', 'sync'],
+  onedrive: ['OneDrive', '☁️', 'sync'], dropbox: ['Dropbox', '☁️', 'sync'], googledrivefs: ['Google Drive', '☁️', 'sync'],
   // Crypto miners: on a PC you're buying, that's a red flag on its own.
-  xmrig: ['XMRig (crypto miner!)', '⛏️', 'miner'], nicehashminer: ['NiceHash (crypto miner!)', '⛏️', 'miner'], 'nicehash miner': ['NiceHash (crypto miner!)', '⛏️', 'miner'],
-  't-rex': ['T-Rex (crypto miner!)', '⛏️', 'miner'], phoenixminer: ['PhoenixMiner (crypto miner!)', '⛏️', 'miner'], nbminer: ['NBMiner (crypto miner!)', '⛏️', 'miner'],
-  lolminer: ['lolMiner (crypto miner!)', '⛏️', 'miner'], miner: ['GMiner (crypto miner!)', '⛏️', 'miner'], teamredminer: ['TeamRedMiner (crypto miner!)', '⛏️', 'miner'],
+  xmrig: ['XMRig', '⛏️', 'miner'], nicehashminer: ['NiceHash', '⛏️', 'miner'], 'nicehash miner': ['NiceHash', '⛏️', 'miner'],
+  't-rex': ['T-Rex', '⛏️', 'miner'], phoenixminer: ['PhoenixMiner', '⛏️', 'miner'], nbminer: ['NBMiner', '⛏️', 'miner'],
+  lolminer: ['lolMiner', '⛏️', 'miner'], miner: ['GMiner', '⛏️', 'miner'], teamredminer: ['TeamRedMiner', '⛏️', 'miner'],
 };
 
 // Never offered, whatever they're doing.

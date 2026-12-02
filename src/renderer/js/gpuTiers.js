@@ -1,3 +1,5 @@
+import { t } from './i18n.js';
+
 // Rough relative gaming performance (RTX 4090 = 100). Order matters: specific names first.
 // Good enough to answer "can it run X?", not a leaderboard.
 const TIERS = [
@@ -41,44 +43,18 @@ export function effectiveGpuScore(gpu, isLaptop) {
 }
 
 const bucket = (s, rows) => {
-  for (const [min, text, level] of rows) if (s >= min) return { text, level };
-  return { text: rows[rows.length - 1][1], level: 'fail' };
+  for (const [min, code, level] of rows) if (s >= min) return { text: t(`fps.txt.${code}`), level };
+  return { text: t(`fps.txt.${rows[rows.length - 1][1]}`), level: 'fail' };
 };
 
 export function fpsEstimates(score, cpuSingle) {
-  const cpuNote = cpuSingle && cpuSingle < 950 ? 'The CPU will hold this back a bit.' : null;
+  const cpuNote = cpuSingle && cpuSingle < 950 ? t('fps.cpuNote') : null;
+  const row = (key, res, rows, note = null) => ({ game: t(`fps.${key}.game`), examples: t(`fps.${key}.examples`), res, ...bucket(score, rows), note });
   return [
-    {
-      game: 'Esports',
-      examples: 'Valorant, CS2, League, Fortnite (performance mode)',
-      res: '1080p',
-      ...bucket(score, [[30, '240+ FPS', 'great'], [15, '144+ FPS', 'great'], [8, '100–144 FPS', 'ok'], [4, '60–100 FPS on low', 'ok'], [1.8, '~60 FPS on lowest', 'weak'], [0, 'Choppy (under 40 FPS)', 'fail']]),
-      note: cpuNote,
-    },
-    {
-      game: 'Minecraft & indie games',
-      examples: 'Minecraft, Stardew Valley, Terraria, Hollow Knight',
-      res: '1080p',
-      ...bucket(score, [[10, 'Smooth, even with shaders', 'great'], [4, 'Smooth (no shaders)', 'ok'], [1.5, 'Playable, short render distance', 'weak'], [0, 'Choppy', 'fail']]),
-    },
-    {
-      game: 'Modern AAA',
-      examples: 'Cyberpunk 2077, Elden Ring, Call of Duty, GTA V',
-      res: '1080p',
-      ...bucket(score, [[55, '100+ FPS on Ultra', 'great'], [38, '80–100 FPS on High', 'great'], [25, '60+ FPS on High', 'great'], [16, '50–60 FPS on Medium', 'ok'], [10, '40–50 FPS on Low–Medium', 'ok'], [7, '30–40 FPS on Low', 'weak'], [4, '~25–30 FPS on lowest', 'weak'], [0, 'Not playable', 'fail']]),
-      note: cpuNote,
-    },
-    {
-      game: 'Modern AAA',
-      examples: 'Same games, sharper picture',
-      res: '1440p',
-      ...bucket(score, [[70, '100+ FPS on Ultra', 'great'], [50, '70–90 FPS on High', 'great'], [35, '60 FPS on High', 'ok'], [24, '45–60 FPS on Medium', 'ok'], [15, '30–40 FPS on Low', 'weak'], [0, 'Not recommended', 'fail']]),
-    },
-    {
-      game: '4K gaming',
-      examples: 'The big-TV dream',
-      res: '4K',
-      ...bucket(score, [[90, '60+ FPS on High', 'great'], [65, '45–60 FPS with upscaling (DLSS/FSR)', 'ok'], [45, '30–45 FPS with upscaling', 'weak'], [0, 'Not recommended', 'fail']]),
-    },
+    row('esports', '1080p', [[30, 'e240', 'great'], [15, 'e144', 'great'], [8, 'e100', 'ok'], [4, 'e60low', 'ok'], [1.8, 'e60lowest', 'weak'], [0, 'eChoppy', 'fail']], cpuNote),
+    row('indie', '1080p', [[10, 'mShaders', 'great'], [4, 'mNoShaders', 'ok'], [1.5, 'mShort', 'weak'], [0, 'mChoppy', 'fail']]),
+    row('aaa', '1080p', [[55, 'a100', 'great'], [38, 'a80', 'great'], [25, 'a60', 'great'], [16, 'a50', 'ok'], [10, 'a40', 'ok'], [7, 'a30', 'weak'], [4, 'a25', 'weak'], [0, 'aNo', 'fail']], cpuNote),
+    row('aaa1440', '1440p', [[70, 'q100', 'great'], [50, 'q70', 'great'], [35, 'q60', 'ok'], [24, 'q45', 'ok'], [15, 'q30', 'weak'], [0, 'qNo', 'fail']]),
+    row('k4', '4K', [[90, 'k60', 'great'], [65, 'k45', 'ok'], [45, 'k30', 'weak'], [0, 'kNo', 'fail']]),
   ];
 }

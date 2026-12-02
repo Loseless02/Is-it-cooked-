@@ -221,7 +221,7 @@ async function collectSystemInfo() {
       const builtin = tech === -2147483648 || tech === 2147483648 || tech === 6 || tech === 11 || tech === 13;
       const connection = builtin ? 'INTERNAL' : { 0: 'VGA', 4: 'DVI', 5: 'HDMI', 10: 'DisplayPort' }[tech] || '';
       return {
-        name: monName || (builtin ? 'Built-in screen' : 'External monitor'),
+        name: monName, // empty = shown as "Built-in screen" / "External monitor" in the UI language
         builtin,
         connection,
         width: m.w,

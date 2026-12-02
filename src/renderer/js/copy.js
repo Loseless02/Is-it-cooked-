@@ -1,99 +1,39 @@
-// All the jokes live here so the logic files stay readable.
+// Scores, colors and emoji. The words for all of these live in i18n/<lang>.js.
 
-export const QUIPS = {
-  scan: [
-    'Reading the menu…',
-    'Asking the PC what it’s made of…',
-    'Checking the ingredients list for lies…',
-    'Counting the RAM sticks. Twice.',
-    'Looking up the seller’s “barely used” claim…',
-  ],
-  cpu: [
-    'Seasoning the CPU…',
-    'Making the processor do mental math…',
-    'One core at a time, then all of them at once…',
-    'Checking if the CPU still knows its times tables…',
-  ],
-  gpu: [
-    'Grilling the graphics card…',
-    'Frying eggs in 3D. For science.',
-    'Counting frames like they’re calories…',
-    'Poking the GPU with a fork to see if it’s done…',
-  ],
-  ram: [
-    'Poking the RAM with a fork…',
-    'Writing a billion numbers and reading them back…',
-    'Making sure the RAM remembers what it was told…',
-  ],
-  disk: [
-    'Raiding the storage pantry…',
-    'Stuffing the drive with a gigabyte of nonsense…',
-    'Timing how fast the drive can put things away…',
-  ],
-  vram: [
-    'Checking the freezer (graphics memory) for freezer burn…',
-    'Filling the graphics card’s memory to the brim…',
-    'Reading back every pixel. Every. Single. One.',
-    'Ex-mining cards hate this one trick…',
-  ],
-  // Shown when a step takes far longer than on a normal PC.
-  slow: [
-    'This is taking a while… that already tells us something. 🐌',
-    'Still going. A modern PC would be done by now. 🐌',
-    'Slow cooker mode. Not a great sign for everyday speed.',
-    'Patience… this PC is doing its best. Its best is slow.',
-  ],
-  stress: [
-    'Oven preheated. Things are heating up.',
-    'All cores at full blast. Fans, do your thing.',
-    'If it smells like toast, that’s… probably fine?',
-    'Watching for the CPU to sweat…',
-    'Checking if the cooling is actually cooling…',
-    'Still cooking. Good dishes take time.',
-    'Don’t worry, the PC can take the heat. Hopefully.',
-  ],
-};
-
+// Doneness ladder for the overall score. Text: t(`doneness.${key}.label|headline|sub`).
 export const DONENESS = [
-  { min: 90, key: 'fresh', label: 'Fresh', headline: 'Nope. Not cooked.', sub: 'This one’s fresh. Chef’s kiss.', color: '#5ad38a' },
-  { min: 75, key: 'toasted', label: 'Lightly toasted', headline: 'Barely. Lightly toasted.', sub: 'A few small things, nothing scary.', color: '#b8d95a' },
-  { min: 60, key: 'medium', label: 'Medium', headline: 'A little bit cooked.', sub: 'Usable, but read the red flags before you pay full price.', color: '#ffc24a' },
-  { min: 40, key: 'welldone', label: 'Well done', headline: 'Pretty cooked.', sub: 'Real problems here. Haggle hard or walk away.', color: '#ff8a2e' },
-  { min: 20, key: 'cooked', label: 'Cooked', headline: 'It’s cooked.', sub: 'This PC has been through it. Walk away (politely).', color: '#ff4d2e' },
-  { min: 0, key: 'burnt', label: 'Burnt', headline: 'Burnt to a crisp. 💀', sub: 'Do not buy this. Not even as a doorstop.', color: '#b02f1c' },
+  { min: 90, key: 'fresh', color: '#5ad38a' },
+  { min: 75, key: 'toasted', color: '#b8d95a' },
+  { min: 60, key: 'medium', color: '#ffc24a' },
+  { min: 40, key: 'welldone', color: '#ff8a2e' },
+  { min: 20, key: 'cooked', color: '#ff4d2e' },
+  { min: 0, key: 'burnt', color: '#b02f1c' },
 ];
 
-// How capable the hardware is today (separate from whether anything is broken).
+// How capable the hardware is today (separate from whether anything is broken). Text: t(`power.${key}.*`).
 export const POWER = [
-  { min: 75, label: 'Beast', emoji: '🔥', line: 'Serious firepower.' },
-  { min: 55, label: 'Solid', emoji: '💪', line: 'Strong enough for most things, including games.' },
-  { min: 35, label: 'Middle of the road', emoji: '🙂', line: 'Fine for everyday stuff and lighter games.' },
-  { min: 20, label: 'Old-timer', emoji: '👴', line: 'Showing its age. Basics only.' },
-  { min: 0, label: 'Potato', emoji: '🥔', line: 'Barely warm. Very slow by today’s standards.' },
+  { min: 75, key: 'beast', emoji: '🔥' },
+  { min: 55, key: 'solid', emoji: '💪' },
+  { min: 35, key: 'middle', emoji: '🙂' },
+  { min: 20, key: 'oldtimer', emoji: '👴' },
+  { min: 0, key: 'potato', emoji: '🥔' },
 ];
 
-// Nothing broken, but the hardware itself is old: the headline says that instead of "fresh".
+// Nothing broken, but the hardware itself is old: the headline says that instead of "fresh". Text: t(`old.${key}.*`).
 export const OLD_VERDICT = [
-  { below: 20, headline: 'It’s a potato. 🥔', sub: 'Nothing’s broken, it’s just really slow by today’s standards. Fine for the very basics. Don’t pay much for it.' },
-  { below: 35, headline: 'Not broken. Just old. 👴', sub: 'It works, but it’s slow for anything modern. Price it like an old PC.' },
+  { below: 20, key: 'potato' },
+  { below: 35, key: 'oldtimer' },
 ];
 
+// Per-purpose fit. Text: t(`fit.${key}.*`).
 export const FIT = {
-  great: { label: 'Chef’s kiss', emoji: '👌', cls: 'great', line: 'Handles this with ease.' },
-  good: { label: 'Good to eat', emoji: '👍', cls: 'good', line: 'Does the job well.' },
-  meh: { label: 'Undercooked', emoji: '😬', cls: 'meh', line: 'Works, but it’ll struggle in places.' },
-  no: { label: 'Not on the menu', emoji: '🚫', cls: 'no', line: 'Not really built for this.' },
+  great: { emoji: '👌', cls: 'great' },
+  good: { emoji: '👍', cls: 'good' },
+  meh: { emoji: '😬', cls: 'meh' },
+  no: { emoji: '🚫', cls: 'no' },
 };
 
 export const SEVERITY_ICON = { critical: '🚩', warn: '⚠️', info: '💡', good: '✅' };
-
-export const COST = {
-  free: 'Free fix',
-  cheap: '$ Cheap fix',
-  mid: '$$ Medium fix',
-  pricey: '$$$ Expensive fix',
-  none: 'No real fix: that’s just what it is',
-};
 
 export const LOGO_SVG = `
 <svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
